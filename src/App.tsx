@@ -1,0 +1,583 @@
+import { useEffect, useMemo, useState } from 'react'
+import {
+  Activity,
+  Bell,
+  Boxes,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Clock3,
+  Container,
+  Cpu,
+  Database,
+  Gauge,
+  HardDrive,
+  History,
+  House,
+  Laptop,
+  LayoutDashboard,
+  MemoryStick,
+  Menu,
+  MonitorSmartphone,
+  MoreHorizontal,
+  Network,
+  Router,
+  Search,
+  Server,
+  Settings,
+  ShieldCheck,
+  Smartphone,
+  Thermometer,
+  Tv,
+  Wifi,
+  WifiOff,
+  X,
+  Zap,
+  type LucideIcon,
+} from 'lucide-react'
+
+type View = 'overview' | 'devices' | 'services' | 'history'
+type DeviceStatus = 'online' | 'idle' | 'offline'
+type ServiceStatus = 'operational' | 'warning' | 'offline'
+
+type Device = {
+  name: string
+  description: string
+  ip: string
+  mac: string
+  status: DeviceStatus
+  lastSeen: string
+  icon: LucideIcon
+  isNew?: boolean
+}
+
+type Service = {
+  name: string
+  detail: string
+  status: ServiceStatus
+  latency: string
+  uptime: string
+  icon: LucideIcon
+}
+
+const navigation: { id: View; label: string; icon: LucideIcon }[] = [
+  { id: 'overview', label: 'Visão geral', icon: LayoutDashboard },
+  { id: 'devices', label: 'Dispositivos', icon: MonitorSmartphone },
+  { id: 'services', label: 'Serviços', icon: Boxes },
+  { id: 'history', label: 'Histórico', icon: History },
+]
+
+const devices: Device[] = [
+  {
+    name: 'Servidor Ubuntu',
+    description: 'Ethernet · Servidor principal',
+    ip: '192.168.1.10',
+    mac: 'A4:2B:8C:••:••:10',
+    status: 'online',
+    lastSeen: 'Agora',
+    icon: Server,
+  },
+  {
+    name: 'PC Luís',
+    description: 'Ethernet · Windows 11',
+    ip: '192.168.1.21',
+    mac: '70:85:C2:••:••:21',
+    status: 'online',
+    lastSeen: 'Agora',
+    icon: Laptop,
+  },
+  {
+    name: 'TV da sala',
+    description: 'Wi-Fi · Smart TV',
+    ip: '192.168.1.34',
+    mac: '38:18:4C:••:••:34',
+    status: 'idle',
+    lastSeen: 'Há 4 min',
+    icon: Tv,
+  },
+  {
+    name: 'Telemóvel',
+    description: 'Wi-Fi · Android',
+    ip: '192.168.1.42',
+    mac: 'D8:9E:F3:••:••:42',
+    status: 'online',
+    lastSeen: 'Agora',
+    icon: Smartphone,
+  },
+  {
+    name: 'Dispositivo desconhecido',
+    description: 'Wi-Fi · Fabricante por identificar',
+    ip: '192.168.1.67',
+    mac: '5C:87:9C:••:••:67',
+    status: 'online',
+    lastSeen: 'Há 2 min',
+    icon: CircleHelp,
+    isNew: true,
+  },
+  {
+    name: 'Tablet',
+    description: 'Wi-Fi · Android',
+    ip: '192.168.1.58',
+    mac: '18:26:49:••:••:58',
+    status: 'offline',
+    lastSeen: 'Ontem, 23:14',
+    icon: MonitorSmartphone,
+  },
+]
+
+const services: Service[] = [
+  {
+    name: 'HomeScope API',
+    detail: 'api.homescope.local',
+    status: 'operational',
+    latency: '18 ms',
+    uptime: '99,99%',
+    icon: Activity,
+  },
+  {
+    name: 'PostgreSQL',
+    detail: 'Container · porta 5432',
+    status: 'operational',
+    latency: '4 ms',
+    uptime: '99,98%',
+    icon: Database,
+  },
+  {
+    name: 'Plex Media',
+    detail: 'Container · porta 32400',
+    status: 'operational',
+    latency: '31 ms',
+    uptime: '99,72%',
+    icon: Tv,
+  },
+  {
+    name: 'Minecraft',
+    detail: 'Container parado',
+    status: 'offline',
+    latency: '—',
+    uptime: 'Manual',
+    icon: Container,
+  },
+]
+
+const events = [
+  {
+    title: 'Dispositivo desconhecido detetado',
+    detail: '192.168.1.67 entrou na rede',
+    time: 'Há 2 min',
+    tone: 'warning',
+  },
+  {
+    title: 'Plex Media recuperou',
+    detail: 'Indisponível durante 2 min e 14 s',
+    time: 'Hoje, 18:42',
+    tone: 'success',
+  },
+  {
+    title: 'Utilização de disco acima de 70%',
+    detail: 'Volume /media está com 72% de utilização',
+    time: 'Hoje, 15:10',
+    tone: 'info',
+  },
+  {
+    title: 'Tablet saiu da rede',
+    detail: 'Última atividade em 192.168.1.58',
+    time: 'Ontem, 23:14',
+    tone: 'neutral',
+  },
+]
+
+const viewCopy: Record<View, { eyebrow: string; title: string; description: string }> = {
+  overview: {
+    eyebrow: 'Estado da casa',
+    title: 'Tudo sob controlo.',
+    description: 'O servidor e os serviços principais estão a funcionar normalmente.',
+  },
+  devices: {
+    eyebrow: 'Rede local',
+    title: 'Dispositivos',
+    description: 'Equipamentos conhecidos e novas presenças detetadas na tua rede.',
+  },
+  services: {
+    eyebrow: 'Infraestrutura',
+    title: 'Serviços',
+    description: 'Disponibilidade, latência e uptime dos serviços self-hosted.',
+  },
+  history: {
+    eyebrow: 'Linha temporal',
+    title: 'Histórico',
+    description: 'Incidentes, recuperações e alterações importantes num único lugar.',
+  },
+}
+
+function StatusDot({ status }: { status: DeviceStatus | ServiceStatus }) {
+  return <span className={`status-dot status-dot--${status}`} aria-hidden="true" />
+}
+
+function Sparkline({ points, color = 'var(--mint)' }: { points: string; color?: string }) {
+  return (
+    <svg className="sparkline" viewBox="0 0 140 42" role="img" aria-label="Tendência recente">
+      <defs>
+        <linearGradient id={`area-${color.replace(/\W/g, '')}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity="0.28" />
+          <stop offset="100%" stopColor={color} stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <polyline className="sparkline__grid" points="0,34 140,34" />
+      <polygon points={`0,42 ${points} 140,42`} fill={`url(#area-${color.replace(/\W/g, '')})`} />
+      <polyline points={points} fill="none" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
+function MetricCard({
+  label,
+  value,
+  unit,
+  note,
+  icon: Icon,
+  points,
+  tone = 'mint',
+}: {
+  label: string
+  value: string
+  unit: string
+  note: string
+  icon: LucideIcon
+  points: string
+  tone?: 'mint' | 'blue' | 'amber' | 'purple'
+}) {
+  return (
+    <article className={`metric-card metric-card--${tone}`}>
+      <div className="metric-card__top">
+        <span className="icon-box"><Icon size={18} /></span>
+        <span className="metric-card__note">{note}</span>
+      </div>
+      <div className="metric-card__content">
+        <div>
+          <span className="metric-card__label">{label}</span>
+          <strong>{value}<small>{unit}</small></strong>
+        </div>
+        <Sparkline points={points} color={`var(--${tone})`} />
+      </div>
+    </article>
+  )
+}
+
+function SectionHeading({ title, action }: { title: string; action?: string }) {
+  return (
+    <div className="section-heading">
+      <h2>{title}</h2>
+      {action && (
+        <button className="text-button" type="button">
+          {action}<ChevronRight size={15} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+function ServerHealth() {
+  return (
+    <article className="panel server-health">
+      <div className="server-health__title">
+        <span className="icon-box icon-box--large"><Server size={21} /></span>
+        <div>
+          <span className="panel-kicker">Servidor principal</span>
+          <h3>ubuntu-home-01</h3>
+        </div>
+        <span className="health-badge"><StatusDot status="online" /> Saudável</span>
+      </div>
+
+      <div className="server-health__hero">
+        <div className="uptime-ring">
+          <div>
+            <strong>18</strong>
+            <span>dias</span>
+          </div>
+        </div>
+        <div>
+          <span className="panel-kicker">Uptime atual</span>
+          <h3>18 dias, 7h 24m</h3>
+          <p>Último arranque em 30 de junho, às 11:42</p>
+        </div>
+      </div>
+
+      <div className="server-health__stats">
+        <div><Thermometer size={16} /><span>Temperatura</span><strong>52°C</strong></div>
+        <div><Zap size={16} /><span>Consumo</span><strong>18 W</strong></div>
+        <div><Network size={16} /><span>Rede</span><strong>1 Gbps</strong></div>
+      </div>
+    </article>
+  )
+}
+
+function NetworkChart() {
+  return (
+    <article className="panel network-chart">
+      <div className="network-chart__head">
+        <div>
+          <span className="panel-kicker">Últimas 24 horas</span>
+          <h3>Atividade da rede</h3>
+        </div>
+        <div className="chart-legend">
+          <span><i className="legend-dot legend-dot--download" /> Download</span>
+          <span><i className="legend-dot legend-dot--upload" /> Upload</span>
+        </div>
+      </div>
+      <div className="chart-wrap">
+        <div className="chart-axis"><span>100</span><span>75</span><span>50</span><span>25</span><span>0</span></div>
+        <svg className="main-chart" viewBox="0 0 600 210" preserveAspectRatio="none" role="img" aria-label="Gráfico da atividade de rede nas últimas 24 horas">
+          <defs>
+            <linearGradient id="download-area" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#6ee7b7" stopOpacity="0.32" />
+              <stop offset="100%" stopColor="#6ee7b7" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {[20, 65, 110, 155, 200].map((y) => <line key={y} x1="0" y1={y} x2="600" y2={y} className="chart-grid" />)}
+          <path d="M0 175 C45 165 62 140 105 151 S178 115 221 126 S289 56 332 88 S401 105 445 66 S518 73 600 38 L600 210 L0 210 Z" fill="url(#download-area)" />
+          <path d="M0 175 C45 165 62 140 105 151 S178 115 221 126 S289 56 332 88 S401 105 445 66 S518 73 600 38" className="chart-line chart-line--download" />
+          <path d="M0 190 C61 184 89 171 135 177 S201 156 249 168 S322 133 370 149 S443 125 489 140 S545 119 600 128" className="chart-line chart-line--upload" />
+        </svg>
+      </div>
+      <div className="chart-labels"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>Agora</span></div>
+    </article>
+  )
+}
+
+function DeviceRows({ limit }: { limit?: number }) {
+  const visibleDevices = limit ? devices.slice(0, limit) : devices
+  return (
+    <div className="device-list">
+      {visibleDevices.map((device) => {
+        const Icon = device.icon
+        return (
+          <div className="device-row" key={device.ip}>
+            <span className="device-icon"><Icon size={19} /></span>
+            <div className="device-main">
+              <div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div>
+              <span>{device.description}</span>
+            </div>
+            <div className="device-address"><strong>{device.ip}</strong><span>{device.mac}</span></div>
+            <div className="device-seen"><span className={`status-label status-label--${device.status}`}><StatusDot status={device.status} />{device.status === 'online' ? 'Online' : device.status === 'idle' ? 'Inativo' : 'Offline'}</span><small>{device.lastSeen}</small></div>
+            <button className="icon-button icon-button--quiet" type="button" aria-label={`Mais opções para ${device.name}`}><MoreHorizontal size={18} /></button>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+function ServiceCards({ compact = false }: { compact?: boolean }) {
+  const visibleServices = compact ? services.slice(0, 3) : services
+  return (
+    <div className={compact ? 'service-list' : 'service-grid'}>
+      {visibleServices.map((service) => {
+        const Icon = service.icon
+        return (
+          <article className={`service-card ${compact ? 'service-card--compact' : ''}`} key={service.name}>
+            <div className="service-card__icon"><Icon size={19} /></div>
+            <div className="service-card__main">
+              <strong>{service.name}</strong>
+              <span>{service.detail}</span>
+            </div>
+            {!compact && <div className="service-card__metric"><span>Latência</span><strong>{service.latency}</strong></div>}
+            {!compact && <div className="service-card__metric"><span>Uptime</span><strong>{service.uptime}</strong></div>}
+            <span className={`service-state service-state--${service.status}`}><StatusDot status={service.status} />{service.status === 'operational' ? 'Operacional' : service.status === 'warning' ? 'Atenção' : 'Parado'}</span>
+          </article>
+        )
+      })}
+    </div>
+  )
+}
+
+function EventList({ expanded = false }: { expanded?: boolean }) {
+  const visibleEvents = expanded ? [...events, ...events.slice(1, 3).map((event, index) => ({ ...event, title: index === 0 ? 'Rotina de backup concluída' : 'Atualização do sistema disponível', detail: index === 0 ? 'Backup incremental guardado com sucesso' : '12 pacotes podem ser atualizados', time: index === 0 ? 'Ontem, 03:00' : '17 jul., 20:16', tone: index === 0 ? 'success' : 'info' }))] : events
+  return (
+    <div className="event-list">
+      {visibleEvents.map((event, index) => (
+        <div className="event-row" key={`${event.title}-${index}`}>
+          <span className={`event-marker event-marker--${event.tone}`}>{event.tone === 'success' ? <Check size={14} /> : event.tone === 'warning' ? <WifiOff size={14} /> : <Activity size={14} />}</span>
+          <div><strong>{event.title}</strong><span>{event.detail}</span></div>
+          <time>{event.time}</time>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function Overview({ navigate }: { navigate: (view: View) => void }) {
+  return (
+    <>
+      <section className="metrics-grid" aria-label="Métricas do servidor">
+        <MetricCard label="CPU" value="24" unit="%" note="Normal" icon={Cpu} points="0,31 18,28 36,32 54,22 72,25 90,17 108,22 126,13 140,16" />
+        <MetricCard label="Memória" value="5,8" unit=" / 16 GB" note="36% usada" icon={MemoryStick} points="0,29 18,28 36,24 54,25 72,20 90,22 108,19 126,18 140,17" tone="blue" />
+        <MetricCard label="Armazenamento" value="712" unit=" / 1 TB" note="72% usado" icon={HardDrive} points="0,29 18,28 36,27 54,25 72,23 90,21 108,20 126,17 140,16" tone="amber" />
+        <MetricCard label="Latência" value="14" unit=" ms" note="Excelente" icon={Gauge} points="0,19 18,23 36,14 54,22 72,17 90,25 108,18 126,20 140,16" tone="purple" />
+      </section>
+
+      <section className="overview-grid">
+        <ServerHealth />
+        <NetworkChart />
+      </section>
+
+      <section className="content-grid">
+        <article className="panel devices-panel">
+          <SectionHeading title="Dispositivos recentes" action="Ver todos" />
+          <DeviceRows limit={4} />
+          <button className="panel-link" type="button" onClick={() => navigate('devices')}>Ver os {devices.length} dispositivos <ChevronRight size={16} /></button>
+        </article>
+        <div className="side-stack">
+          <article className="panel">
+            <SectionHeading title="Serviços" />
+            <ServiceCards compact />
+            <button className="panel-link" type="button" onClick={() => navigate('services')}>Gerir serviços <ChevronRight size={16} /></button>
+          </article>
+          <article className="panel incident-preview">
+            <SectionHeading title="Atividade recente" />
+            <EventList />
+            <button className="panel-link" type="button" onClick={() => navigate('history')}>Abrir histórico <ChevronRight size={16} /></button>
+          </article>
+        </div>
+      </section>
+    </>
+  )
+}
+
+function DevicesView() {
+  const [query, setQuery] = useState('')
+  const filtered = useMemo(() => devices.filter((device) => `${device.name} ${device.ip} ${device.description}`.toLowerCase().includes(query.toLowerCase())), [query])
+  return (
+    <section className="page-section">
+      <div className="summary-strip">
+        <div><Wifi size={19} /><span><strong>5</strong> online</span></div>
+        <div><WifiOff size={19} /><span><strong>1</strong> offline</span></div>
+        <div className="summary-strip__warning"><ShieldCheck size={19} /><span><strong>1</strong> por identificar</span></div>
+      </div>
+      <article className="panel table-panel">
+        <div className="table-toolbar">
+          <SectionHeading title="Todos os dispositivos" />
+          <label className="search-field"><Search size={17} /><span className="sr-only">Pesquisar dispositivos</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar nome ou IP…" /></label>
+        </div>
+        {filtered.length ? <div className="device-list">{filtered.map((device) => {
+          const Icon = device.icon
+          return <div className="device-row" key={device.ip}><span className="device-icon"><Icon size={19} /></span><div className="device-main"><div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div><span>{device.description}</span></div><div className="device-address"><strong>{device.ip}</strong><span>{device.mac}</span></div><div className="device-seen"><span className={`status-label status-label--${device.status}`}><StatusDot status={device.status} />{device.status === 'online' ? 'Online' : device.status === 'idle' ? 'Inativo' : 'Offline'}</span><small>{device.lastSeen}</small></div><button className="icon-button icon-button--quiet" type="button" aria-label={`Mais opções para ${device.name}`}><MoreHorizontal size={18} /></button></div>
+        })}</div> : <div className="empty-state"><Search size={24} /><strong>Nenhum dispositivo encontrado</strong><span>Experimenta pesquisar outro nome ou endereço IP.</span></div>}
+      </article>
+    </section>
+  )
+}
+
+function ServicesView() {
+  return (
+    <section className="page-section">
+      <div className="summary-strip">
+        <div><Check size={19} /><span><strong>3</strong> operacionais</span></div>
+        <div><Clock3 size={19} /><span><strong>99,9%</strong> uptime médio</span></div>
+        <div><Activity size={19} /><span><strong>18 ms</strong> latência média</span></div>
+      </div>
+      <ServiceCards />
+    </section>
+  )
+}
+
+function HistoryView() {
+  return (
+    <section className="page-section history-layout">
+      <article className="panel history-panel">
+        <div className="history-date"><span>Hoje</span><i /></div>
+        <EventList expanded />
+      </article>
+      <aside className="panel history-summary">
+        <span className="panel-kicker">Últimos 30 dias</span>
+        <h3>Resumo de incidentes</h3>
+        <div className="history-summary__metric"><span>Disponibilidade</span><strong>99,94%</strong></div>
+        <div className="history-summary__metric"><span>Incidentes</span><strong>3</strong></div>
+        <div className="history-summary__metric"><span>Tempo médio de recuperação</span><strong>2m 18s</strong></div>
+        <div className="availability-bars" aria-label="Disponibilidade dos últimos sete dias">
+          {[98, 100, 100, 96, 100, 100, 100].map((value, index) => <span key={index}><i style={{ height: `${value}%` }} /><small>{['S', 'T', 'Q', 'Q', 'S', 'S', 'D'][index]}</small></span>)}
+        </div>
+      </aside>
+    </section>
+  )
+}
+
+export default function App() {
+  const [activeView, setActiveView] = useState<View>('overview')
+  const [now, setNow] = useState(new Date())
+  const [mobileOpen, setMobileOpen] = useState(false)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const currentCopy = viewCopy[activeView]
+  const navigate = (view: View) => {
+    setActiveView(view)
+    setMobileOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className={`sidebar ${mobileOpen ? 'sidebar--open' : ''}`}>
+        <div className="brand">
+          <span className="brand__mark"><House size={20} /></span>
+          <span><strong>HomeScope</strong><small>control center</small></span>
+        </div>
+        <button className="mobile-close" type="button" onClick={() => setMobileOpen(false)} aria-label="Fechar menu"><X size={20} /></button>
+
+        <nav className="main-nav" aria-label="Navegação principal">
+          <span className="nav-label">Dashboard</span>
+          {navigation.map((item) => {
+            const Icon = item.icon
+            return <button className={activeView === item.id ? 'nav-item nav-item--active' : 'nav-item'} key={item.id} type="button" onClick={() => navigate(item.id)}><Icon size={19} /><span>{item.label}</span>{item.id === 'devices' && <b>6</b>}</button>
+          })}
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="demo-card">
+            <span><ShieldCheck size={18} /></span>
+            <div><strong>Modo demo</strong><small>Dados fictícios ativos</small></div>
+          </div>
+          <button className="nav-item" type="button"><Settings size={19} /><span>Definições</span></button>
+          <div className="profile-card">
+            <span className="avatar">LJ</span>
+            <div><strong>Luís Jesus</strong><small>Administrador</small></div>
+            <MoreHorizontal size={18} />
+          </div>
+        </div>
+      </aside>
+
+      {mobileOpen && <button className="sidebar-backdrop" type="button" onClick={() => setMobileOpen(false)} aria-label="Fechar menu" />}
+
+      <main className="main-content">
+        <header className="topbar">
+          <button className="mobile-menu" type="button" onClick={() => setMobileOpen(true)} aria-label="Abrir menu"><Menu size={21} /></button>
+          <div className="connection-pill"><StatusDot status="online" /><span>Sistema online</span></div>
+          <div className="topbar__actions">
+            <span className="last-update">Atualizado às {now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span>
+            <button className="icon-button" type="button" aria-label="Notificações"><Bell size={18} /><i /></button>
+          </div>
+        </header>
+
+        <div className="page-content">
+          <header className="page-header">
+            <div>
+              <span className="eyebrow">{currentCopy.eyebrow}</span>
+              <h1>{currentCopy.title}</h1>
+              <p>{currentCopy.description}</p>
+            </div>
+            <div className="quick-status"><Router size={20} /><div><span>Internet</span><strong>942 Mbps</strong></div><span className="quick-status__ping">14 ms</span></div>
+          </header>
+
+          {activeView === 'overview' && <Overview navigate={navigate} />}
+          {activeView === 'devices' && <DevicesView />}
+          {activeView === 'services' && <ServicesView />}
+          {activeView === 'history' && <HistoryView />}
+        </div>
+      </main>
+    </div>
+  )
+}
