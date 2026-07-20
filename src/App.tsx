@@ -10,7 +10,6 @@ import {
   Container,
   Cpu,
   Database,
-  Gauge,
   HardDrive,
   History,
   House,
@@ -32,9 +31,12 @@ import {
   Wifi,
   WifiOff,
   X,
-  Zap,
   type LucideIcon,
 } from 'lucide-react'
+import { appConfig } from './config'
+import { useSystemMetrics, type MetricsConnectionState } from './hooks/useSystemMetrics'
+import type { SystemMetricsSnapshot } from './types/systemMetrics'
+import { buildSparklinePoints, formatBytes, formatDuration, formatMetric } from './utils/formatMetrics'
 
 type View = 'overview' | 'devices' | 'services' | 'history'
 type DeviceStatus = 'online' | 'idle' | 'offline'
@@ -210,6 +212,29 @@ const viewCopy: Record<View, { eyebrow: string; title: string; description: stri
   },
 }
 
+const liveViewCopy: Record<View, { eyebrow: string; title: string; description: string }> = {
+  overview: {
+    eyebrow: 'Servidor real',
+    title: 'Métricas do sistema',
+    description: 'CPU, memória, armazenamento, temperatura e uptime recolhidos pela HomeScope API.',
+  },
+  devices: {
+    eyebrow: 'Módulo em demonstração',
+    title: 'Dispositivos',
+    description: 'A deteção da rede ainda não está ligada; os equipamentos apresentados nesta página são fictícios.',
+  },
+  services: {
+    eyebrow: 'Módulo em demonstração',
+    title: 'Serviços',
+    description: 'A monitorização de serviços será o próximo módulo; os estados apresentados ainda são fictícios.',
+  },
+  history: {
+    eyebrow: 'Módulo em demonstração',
+    title: 'Histórico',
+    description: 'A persistência ainda não está ligada; os incidentes apresentados nesta página são fictícios.',
+  },
+}
+
 function StatusDot({ status }: { status: DeviceStatus | ServiceStatus }) {
   return <span className={`status-dot status-dot--${status}`} aria-hidden="true" />
 }
@@ -277,42 +302,73 @@ function SectionHeading({ title, action }: { title: string; action?: string }) {
   )
 }
 
-function ServerHealth() {
+function ServerHealth({
+  metrics,
+  connection,
+}: {
+  metrics: SystemMetricsSnapshot | null
+  connection: MetricsConnectionState
+}) {
+  const isLive = appConfig.mode === 'live'
+  const healthStatus: DeviceStatus | ServiceStatus = connection === 'online' ? 'online' : connection === 'offline' ? 'offline' : 'warning'
+  const healthLabel = connection === 'online' ? 'Ligado' : connection === 'offline' ? 'Indisponível' : 'A ligar'
+  const uptime = isLive ? (metrics ? formatDuration(metrics.uptimeSeconds) : 'A recolher…') : '18 dias, 7h 24m'
+  const uptimeDays = isLive && metrics ? Math.floor(metrics.uptimeSeconds / 86_400) : 18
+  const lastBoot = isLive && metrics
+    ? new Date(new Date(metrics.collectedAtUtc).getTime() - metrics.uptimeSeconds * 1000).toLocaleString('pt-PT', { dateStyle: 'medium', timeStyle: 'short' })
+    : '30 de junho, às 11:42'
+  const temperature = isLive
+    ? formatMetric(metrics?.temperature.celsius ?? null, '°C')
+    : '52°C'
+  const serverName = isLive ? (metrics?.hostName || 'Servidor monitorizado') : 'ubuntu-home-01'
+  const platform = isLive ? (metrics?.platform || 'Sistema') : 'Servidor principal'
+
   return (
     <article className="panel server-health">
       <div className="server-health__title">
         <span className="icon-box icon-box--large"><Server size={21} /></span>
         <div>
-          <span className="panel-kicker">Servidor principal</span>
-          <h3>ubuntu-home-01</h3>
+          <span className="panel-kicker">{platform}</span>
+          <h3>{serverName}</h3>
         </div>
-        <span className="health-badge"><StatusDot status="online" /> Saudável</span>
+        <span className="health-badge"><StatusDot status={isLive ? healthStatus : 'online'} /> {isLive ? healthLabel : 'Saudável'}</span>
       </div>
 
       <div className="server-health__hero">
         <div className="uptime-ring">
           <div>
-            <strong>18</strong>
+            <strong>{uptimeDays}</strong>
             <span>dias</span>
           </div>
         </div>
         <div>
           <span className="panel-kicker">Uptime atual</span>
-          <h3>18 dias, 7h 24m</h3>
-          <p>Último arranque em 30 de junho, às 11:42</p>
+          <h3>{uptime}</h3>
+          <p>{metrics || !isLive ? `Último arranque em ${lastBoot}` : 'A aguardar a primeira amostra da API.'}</p>
         </div>
       </div>
 
       <div className="server-health__stats">
-        <div><Thermometer size={16} /><span>Temperatura</span><strong>52°C</strong></div>
-        <div><Zap size={16} /><span>Consumo</span><strong>18 W</strong></div>
-        <div><Network size={16} /><span>Rede</span><strong>1 Gbps</strong></div>
+        <div><Thermometer size={16} /><span>Temperatura</span><strong>{temperature}</strong></div>
+        <div><Cpu size={16} /><span>CPU lógicas</span><strong>{isLive ? (metrics?.cpu.logicalProcessorCount ?? 'N/D') : 8}</strong></div>
+        <div><Network size={16} /><span>Plataforma</span><strong>{isLive ? (metrics?.platform ?? 'N/D') : 'Linux'}</strong></div>
       </div>
     </article>
   )
 }
 
-function NetworkChart() {
+function NetworkChart({ isLive }: { isLive: boolean }) {
+  if (isLive) {
+    return (
+      <article className="panel network-chart network-chart--pending">
+        <span className="icon-box icon-box--large"><Network size={21} /></span>
+        <span className="panel-kicker">Próximo módulo</span>
+        <h3>Atividade da rede</h3>
+        <p>Este painel fica sem valores inventados enquanto a recolha de tráfego de rede não estiver ligada.</p>
+      </article>
+    )
+  }
+
   return (
     <article className="panel network-chart">
       <div className="network-chart__head">
@@ -406,19 +462,36 @@ function EventList({ expanded = false }: { expanded?: boolean }) {
   )
 }
 
-function Overview({ navigate }: { navigate: (view: View) => void }) {
+function Overview({
+  navigate,
+  metrics,
+  history,
+  connection,
+}: {
+  navigate: (view: View) => void
+  metrics: SystemMetricsSnapshot | null
+  history: SystemMetricsSnapshot[]
+  connection: MetricsConnectionState
+}) {
+  const isLive = appConfig.mode === 'live'
+  const primaryDisk = metrics?.disks[0]
+  const cpuPoints = isLive ? buildSparklinePoints(history.map(item => item.cpu.usagePercent)) : '0,31 18,28 36,32 54,22 72,25 90,17 108,22 126,13 140,16'
+  const memoryPoints = isLive ? buildSparklinePoints(history.map(item => item.memory.usagePercent)) : '0,29 18,28 36,24 54,25 72,20 90,22 108,19 126,18 140,17'
+  const diskPoints = isLive ? buildSparklinePoints(history.map(item => item.disks[0]?.usagePercent)) : '0,29 18,28 36,27 54,25 72,23 90,21 108,20 126,17 140,16'
+  const temperaturePoints = isLive ? buildSparklinePoints(history.map(item => item.temperature.celsius)) : '0,25 18,23 36,26 54,19 72,21 90,17 108,20 126,16 140,18'
+
   return (
     <>
       <section className="metrics-grid" aria-label="Métricas do servidor">
-        <MetricCard label="CPU" value="24" unit="%" note="Normal" icon={Cpu} points="0,31 18,28 36,32 54,22 72,25 90,17 108,22 126,13 140,16" />
-        <MetricCard label="Memória" value="5,8" unit=" / 16 GB" note="36% usada" icon={MemoryStick} points="0,29 18,28 36,24 54,25 72,20 90,22 108,19 126,18 140,17" tone="blue" />
-        <MetricCard label="Armazenamento" value="712" unit=" / 1 TB" note="72% usado" icon={HardDrive} points="0,29 18,28 36,27 54,25 72,23 90,21 108,20 126,17 140,16" tone="amber" />
-        <MetricCard label="Latência" value="14" unit=" ms" note="Excelente" icon={Gauge} points="0,19 18,23 36,14 54,22 72,17 90,25 108,18 126,20 140,16" tone="purple" />
+        <MetricCard label="CPU" value={isLive ? formatMetric(metrics?.cpu.usagePercent ?? null) : '24'} unit={metrics?.cpu.usagePercent == null && isLive ? '' : '%'} note={isLive ? (connection === 'online' ? 'Tempo real' : 'A ligar') : 'Normal'} icon={Cpu} points={cpuPoints} />
+        <MetricCard label="Memória" value={isLive ? formatBytes(metrics?.memory.usedBytes ?? null) : '5,8'} unit={isLive ? (metrics?.memory.totalBytes ? ` / ${formatBytes(metrics.memory.totalBytes)}` : '') : ' / 16 GB'} note={isLive ? formatMetric(metrics?.memory.usagePercent ?? null, '% usada') : '36% usada'} icon={MemoryStick} points={memoryPoints} tone="blue" />
+        <MetricCard label="Armazenamento" value={isLive ? formatBytes(primaryDisk?.usedBytes ?? null) : '712'} unit={isLive ? (primaryDisk ? ` / ${formatBytes(primaryDisk.totalBytes)}` : '') : ' / 1 TB'} note={isLive ? formatMetric(primaryDisk?.usagePercent ?? null, '% usado') : '72% usado'} icon={HardDrive} points={diskPoints} tone="amber" />
+        <MetricCard label="Temperatura" value={isLive ? formatMetric(metrics?.temperature.celsius ?? null) : '52'} unit={metrics?.temperature.celsius == null && isLive ? '' : '°C'} note={isLive ? (metrics?.temperature.sensor || (metrics?.platform === 'Windows' ? 'Pode exigir administrador' : 'Sensor indisponível')) : 'Normal'} icon={Thermometer} points={temperaturePoints} tone="purple" />
       </section>
 
       <section className="overview-grid">
-        <ServerHealth />
-        <NetworkChart />
+        <ServerHealth metrics={metrics} connection={connection} />
+        <NetworkChart isLive={isLive} />
       </section>
 
       <section className="content-grid">
@@ -506,13 +579,30 @@ export default function App() {
   const [activeView, setActiveView] = useState<View>('overview')
   const [now, setNow] = useState(new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
+  const metricsState = useSystemMetrics()
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
 
-  const currentCopy = viewCopy[activeView]
+  const isLive = appConfig.mode === 'live'
+  const currentCopy = isLive ? liveViewCopy[activeView] : viewCopy[activeView]
+  const connectionStatus: DeviceStatus | ServiceStatus = metricsState.connection === 'online'
+    ? 'online'
+    : metricsState.connection === 'offline'
+      ? 'offline'
+      : 'warning'
+  const connectionLabel = metricsState.connection === 'online'
+    ? 'API ligada'
+    : metricsState.connection === 'offline'
+      ? 'API indisponível'
+      : metricsState.connection === 'connecting'
+        ? 'A ligar à API'
+        : 'Modo demonstração'
+  const displayedTime = isLive && metricsState.current
+    ? new Date(metricsState.current.collectedAtUtc)
+    : now
   const navigate = (view: View) => {
     setActiveView(view)
     setMobileOpen(false)
@@ -539,7 +629,7 @@ export default function App() {
         <div className="sidebar-bottom">
           <div className="demo-card">
             <span><ShieldCheck size={18} /></span>
-            <div><strong>Modo demo</strong><small>Dados fictícios ativos</small></div>
+            <div><strong>{isLive ? 'Modo híbrido' : 'Modo demo'}</strong><small>{isLive ? 'Métricas reais · restantes dados demo' : 'Dados fictícios ativos'}</small></div>
           </div>
           <button className="nav-item" type="button"><Settings size={19} /><span>Definições</span></button>
           <div className="profile-card">
@@ -555,9 +645,9 @@ export default function App() {
       <main className="main-content">
         <header className="topbar">
           <button className="mobile-menu" type="button" onClick={() => setMobileOpen(true)} aria-label="Abrir menu"><Menu size={21} /></button>
-          <div className="connection-pill"><StatusDot status="online" /><span>Sistema online</span></div>
+          <div className="connection-pill" title={metricsState.error || undefined}><StatusDot status={connectionStatus} /><span>{connectionLabel}</span></div>
           <div className="topbar__actions">
-            <span className="last-update">Atualizado às {now.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span>
+            <span className="last-update">{isLive ? 'Amostra' : 'Hora local'}: {displayedTime.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span>
             <button className="icon-button" type="button" aria-label="Notificações"><Bell size={18} /><i /></button>
           </div>
         </header>
@@ -569,10 +659,10 @@ export default function App() {
               <h1>{currentCopy.title}</h1>
               <p>{currentCopy.description}</p>
             </div>
-            <div className="quick-status"><Router size={20} /><div><span>Internet</span><strong>942 Mbps</strong></div><span className="quick-status__ping">14 ms</span></div>
+            <div className="quick-status"><Router size={20} /><div><span>{isLive ? 'Recolha' : 'Internet'}</span><strong>{isLive ? `A cada ${Math.round(appConfig.metricsRefreshMs / 1000)}s` : '942 Mbps'}</strong></div><span className="quick-status__ping">{isLive ? (metricsState.connection === 'online' ? 'ativa' : '—') : '14 ms'}</span></div>
           </header>
 
-          {activeView === 'overview' && <Overview navigate={navigate} />}
+          {activeView === 'overview' && <Overview navigate={navigate} metrics={metricsState.current} history={metricsState.history} connection={metricsState.connection} />}
           {activeView === 'devices' && <DevicesView />}
           {activeView === 'services' && <ServicesView />}
           {activeView === 'history' && <HistoryView />}

@@ -1,0 +1,9 @@
+@HomeScopeApi = http://127.0.0.1:5080
+
+GET {{HomeScopeApi}}/health
+Accept: application/json
+
+###
+
+GET {{HomeScopeApi}}/api/v1/system/metrics
+Accept: application/json

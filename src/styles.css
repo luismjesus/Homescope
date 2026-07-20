@@ -804,6 +804,26 @@ input:focus-visible {
   font-size: 8px;
 }
 
+.network-chart--pending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  flex-direction: column;
+}
+
+.network-chart--pending .panel-kicker {
+  margin-top: 16px;
+}
+
+.network-chart--pending p {
+  width: min(380px, 90%);
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.7;
+}
+
 .content-grid {
   display: grid;
   gap: 18px;

@@ -1,6 +1,9 @@
 node_modules/
 .pnpm-store/
+.dotnet-local/
 dist/
+**/bin/
+**/obj/
 .env
 .env.*
 !.env.example
