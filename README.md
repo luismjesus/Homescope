@@ -10,17 +10,18 @@ O projeto inclui um modo de demonstração seguro e integrações reais com o se
 
 - [x] Dashboard responsivo em React e TypeScript
 - [x] Visão geral de CPU, memória, armazenamento e latência
-- [x] Estado do servidor e gráfico de atividade da rede
+- [x] Estado do servidor e gráfico de download/upload do servidor
 - [x] Lista e pesquisa de dispositivos
 - [x] Estado dos serviços self-hosted
 - [x] Linha temporal de incidentes
 - [x] Modo de demonstração sem dados privados
 - [x] API em ASP.NET Core
-- [ ] Persistência em PostgreSQL
-- [x] Recolha de CPU, memória, disco, temperatura e uptime
+- [x] Persistência opcional do histórico em PostgreSQL
+- [x] Recolha de CPU, memória, disco, temperatura, uptime e tráfego de rede
 - [x] Monitorização configurável por HTTP, TCP, systemd e Docker
 - [x] Descoberta automática de serviços no servidor e na rede, com renomeação na aplicação
-- [x] Deteção de dispositivos na rede local com IP, MAC, estado e última deteção
+- [x] Deteção de dispositivos na rede local com IP, MAC, mDNS/Bonjour, estado e última deteção
+- [x] Renomeação persistente de dispositivos diretamente na aplicação
 - [ ] Atualizações em tempo real com SignalR
 - [ ] Autenticação e notificações
 - [ ] Deployment com Docker Compose
@@ -62,6 +63,7 @@ A API expõe um contrato versionado em `GET /api/v1/system/metrics` e recolhe da
 - Linux: CPU e memória através de `/proc`; temperatura através de `/sys/class/thermal` e `/sys/class/hwmon`;
 - Windows: CPU e memória através das APIs do sistema; temperatura através do LibreHardwareMonitor;
 - todas as plataformas: discos através de `DriveInfo` e uptime através do runtime;
+- todas as plataformas: download e upload por segundo através dos contadores das interfaces de rede ativas;
 - sensores indisponíveis são devolvidos como `null`, nunca substituídos por valores fictícios.
 
 No Windows, alguns sensores só ficam acessíveis quando a API é iniciada num terminal com permissões de administrador. No Linux, a leitura continua nativa e não depende do LibreHardwareMonitor.
@@ -79,9 +81,9 @@ A API descobre serviços automaticamente, verifica alvos adicionais em backgroun
 - unidades `systemd` no Ubuntu, incluindo estados ativos, parados ou em falha;
 - alvos manuais HTTP, TCP, `systemd` e Docker para health checks específicos.
 
-As verificações usam timeouts, não executam comandos através de uma shell e mantêm em memória o momento da última alteração e há quanto tempo o serviço está disponível. A pesquisa LAN percorre apenas sub-redes IPv4 privadas diretamente ligadas, limita redes grandes ao segmento `/24` da máquina e testa uma lista configurável de portas comuns em vez de fazer um varrimento total.
+As verificações usam timeouts, não executam comandos através de uma shell e mantêm em memória o momento da última alteração e há quanto tempo o serviço está disponível. A pesquisa LAN percorre apenas sub-redes IPv4 privadas diretamente ligadas, limita redes grandes ao segmento `/24` da máquina e testa uma lista configurável de portas comuns em vez de fazer um varrimento total. A presença dos dispositivos é verificada a cada 5 segundos; a pesquisa mais pesada de portas é feita a cada 60 segundos.
 
-Os serviços podem ser pesquisados e renomeados diretamente no dashboard. Os nomes personalizados são guardados em `data/service-aliases.json`, um ficheiro local ignorado pelo Git. O histórico persistente será acrescentado no módulo PostgreSQL.
+Os serviços podem ser pesquisados e renomeados diretamente no dashboard. Os nomes personalizados são guardados em `data/service-aliases.json`, um ficheiro local ignorado pelo Git. Mudanças de estado geram eventos de falha, aviso e recuperação.
 
 ### Dispositivos da rede
 
@@ -89,10 +91,18 @@ A mesma pesquisa expõe os equipamentos em `GET /api/v1/network/devices`. A API 
 
 - estado online ou offline;
 - endereço IP e MAC, quando disponibilizado pelo sistema operativo;
-- hostname anunciado na rede, quando resolvido;
+- nome anunciado por mDNS/Bonjour ou DNS, quando resolvido;
 - primeira e última deteção durante a execução atual.
 
-Os equipamentos e serviços que desaparecem permanecem offline durante 30 minutos por predefinição. Estes dados existem apenas em memória: não são escritos no código nem enviados para o Git. A persistência entre reinícios será adicionada com PostgreSQL.
+Quando um equipamento deixa de responder, passa a offline na primeira pesquisa em que está ausente e é criado um evento no histórico. Continua visível na lista durante 30 minutos para que seja possível consultar a última deteção; este período não atrasa a mudança para offline. Entradas e regressos também geram eventos.
+
+Os dispositivos podem ser renomeados diretamente no dashboard. O identificador usa o MAC sempre que disponível, por isso o nome acompanha o equipamento mesmo quando o IP muda. Estes nomes ficam em `data/device-aliases.json`, um ficheiro local ignorado pelo Git. IPs, MACs e nomes descobertos também nunca são escritos no código nem enviados para o Git.
+
+### Histórico e PostgreSQL
+
+O endpoint `GET /api/v1/history` reúne eventos reais de dispositivos e serviços. Sem configuração adicional, mantém os 500 eventos mais recentes em memória e a aplicação funciona normalmente. Quando PostgreSQL é ativado, a API cria automaticamente a tabela e o índice necessários, conserva os eventos durante 30 dias e recupera-os depois de reiniciar.
+
+Se a base de dados ficar indisponível, a monitorização não para: os eventos continuam em memória e a ligação é tentada novamente em background.
 
 ## Executar localmente
 
@@ -115,6 +125,7 @@ http://127.0.0.1:5080/health
 http://127.0.0.1:5080/api/v1/system/metrics
 http://127.0.0.1:5080/api/v1/services
 http://127.0.0.1:5080/api/v1/network/devices
+http://127.0.0.1:5080/api/v1/history
 ```
 
 ### 2. Escolher o modo do frontend
@@ -153,6 +164,25 @@ HomeScope__Cors__AllowedOrigins__0=http://127.0.0.1:4173
 
 Para monitorizar vários volumes, adiciona `DiskPaths__1`, `DiskPaths__2`, etc. No Ubuntu, o caminho predefinido é `/`; no Windows é usada a unidade onde a API está instalada.
 
+### Ativar a persistência PostgreSQL
+
+Copia primeiro `appsettings.Local.example.json` para `appsettings.Local.json`. Depois altera apenas a configuração local:
+
+```json
+{
+  "HomeScope": {
+    "History": {
+      "DatabaseEnabled": true
+    }
+  },
+  "ConnectionStrings": {
+    "HomeScope": "Host=127.0.0.1;Port=5432;Database=homescope;Username=homescope;Password=alterar-localmente"
+  }
+}
+```
+
+Também podes usar `HomeScope__History__DatabaseEnabled=true` e `ConnectionStrings__HomeScope` como variáveis de ambiente. A password pertence apenas à instalação privada e nunca deve ser colocada em `appsettings.json`.
+
 ### Personalizar a descoberta de rede e serviços
 
 A descoberta automática e a monitorização da própria HomeScope API funcionam sem configuração. O ficheiro local só é necessário para excluir portas, desligar tipos de descoberta ou criar health checks específicos:
@@ -167,7 +197,7 @@ No Ubuntu:
 cp backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
 ```
 
-Edita `appsettings.Local.json`, ativa os alvos pretendidos e ajusta os nomes, endereços, portas ou exclusões. `NetworkPorts` controla as portas pesquisadas nos outros equipamentos e `NetworkScanIntervalSeconds` controla o intervalo da pesquisa. Este ficheiro está ignorado pelo Git e pode conter a configuração específica de cada casa.
+Edita `appsettings.Local.json`, ativa os alvos pretendidos e ajusta os nomes, endereços, portas ou exclusões. `NetworkScanIntervalSeconds` controla a presença dos dispositivos, `NetworkServiceScanIntervalSeconds` controla a pesquisa de serviços, `MdnsQueryIntervalSeconds` controla as consultas Bonjour e `NetworkPorts` define as portas testadas. Este ficheiro está ignorado pelo Git e pode conter a configuração específica de cada casa.
 
 Para uma aplicação noutro portátil aparecer automaticamente, ela tem de escutar no IP da rede ou em `0.0.0.0`, a porta tem de constar de `NetworkPorts` e a firewall desse portátil tem de aceitar ligações da rede privada. Uma aplicação ligada apenas a `127.0.0.1` nunca fica acessível a outras máquinas.
 
@@ -216,7 +246,7 @@ homescope/
 
 ## Privacidade e segurança
 
-A instância doméstica não deve ser exposta diretamente à Internet. A demonstração pública utiliza dados sintéticos, enquanto a instalação real deve ficar limitada à rede local ou a uma VPN privada. O modo real nunca é ativado automaticamente e o hostname da máquina está oculto por predefinição. IPs, MACs e hostnames descobertos existem apenas na instância em execução e não entram em commits.
+A instância doméstica não deve ser exposta diretamente à Internet. A demonstração pública utiliza dados sintéticos, enquanto a instalação real deve ficar limitada à rede local ou a uma VPN privada. O modo real nunca é ativado automaticamente e o hostname da máquina está oculto por predefinição. IPs, MACs e hostnames descobertos existem apenas na instância em execução ou na base de dados privada configurada pelo utilizador e não entram em commits.
 
 Autenticação e reverse proxy ainda não fazem parte deste módulo. Até serem implementados, mantém a API ligada apenas a `127.0.0.1` e não abras a porta `5080` no router ou firewall.
 

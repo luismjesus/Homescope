@@ -8,6 +8,7 @@ public sealed record SystemMetricsSnapshot(
     MemoryMetrics Memory,
     IReadOnlyList<DiskMetrics> Disks,
     TemperatureMetrics Temperature,
+    NetworkMetrics Network,
     long UptimeSeconds);
 
 public sealed record CpuMetrics(
@@ -32,3 +33,10 @@ public sealed record DiskMetrics(
 public sealed record TemperatureMetrics(
     double? Celsius,
     string? Sensor);
+
+public sealed record NetworkMetrics(
+    double? DownloadBytesPerSecond,
+    double? UploadBytesPerSecond,
+    long TotalReceivedBytes,
+    long TotalSentBytes,
+    int InterfaceCount);

@@ -10,6 +10,8 @@ public sealed partial class ServiceMonitoringOptions
 
     public string AliasesFilePath { get; init; } = "data/service-aliases.json";
 
+    public string DeviceAliasesFilePath { get; init; } = "data/device-aliases.json";
+
     public ServiceAutoDiscoveryOptions AutoDiscovery { get; init; } = new();
 
     public ServiceTargetOptions[] Targets { get; init; } = [];
@@ -20,12 +22,15 @@ public sealed partial class ServiceMonitoringOptions
             || options.Targets.Length > 100
             || options.AutoDiscovery.HttpProbeTimeoutMilliseconds is < 200 or > 5_000
             || options.AutoDiscovery.MaxDiscoveredServices is < 1 or > 1_000
-            || options.AutoDiscovery.NetworkScanIntervalSeconds is < 30 or > 3_600
+            || options.AutoDiscovery.NetworkScanIntervalSeconds is < 3 or > 300
+            || options.AutoDiscovery.NetworkServiceScanIntervalSeconds is < 30 or > 3_600
             || options.AutoDiscovery.NetworkConnectTimeoutMilliseconds is < 100 or > 5_000
             || options.AutoDiscovery.MaxNetworkHosts is < 1 or > 1_024
             || options.AutoDiscovery.MaxNetworkConcurrency is < 1 or > 256
             || options.AutoDiscovery.NetworkOfflineRetentionMinutes is < 1 or > 1_440
+            || options.AutoDiscovery.MdnsQueryIntervalSeconds is < 15 or > 3_600
             || string.IsNullOrWhiteSpace(options.AliasesFilePath)
+            || string.IsNullOrWhiteSpace(options.DeviceAliasesFilePath)
             || options.AutoDiscovery.ExcludedPorts.Any(port => port is < 1 or > 65_535)
             || options.AutoDiscovery.NetworkPorts.Length is < 1 or > 100
             || options.AutoDiscovery.NetworkPorts.Any(port => port is < 1 or > 65_535))
@@ -80,13 +85,16 @@ public sealed class ServiceAutoDiscoveryOptions
     public bool IncludeDocker { get; init; } = true;
     public bool IncludeSystemd { get; init; } = true;
     public bool IncludeLocalNetwork { get; init; } = true;
+    public bool IncludeMdns { get; init; } = true;
     public int HttpProbeTimeoutMilliseconds { get; init; } = 800;
     public int MaxDiscoveredServices { get; init; } = 300;
-    public int NetworkScanIntervalSeconds { get; init; } = 60;
+    public int NetworkScanIntervalSeconds { get; init; } = 5;
+    public int NetworkServiceScanIntervalSeconds { get; init; } = 60;
     public int NetworkConnectTimeoutMilliseconds { get; init; } = 180;
     public int MaxNetworkHosts { get; init; } = 256;
     public int MaxNetworkConcurrency { get; init; } = 64;
     public int NetworkOfflineRetentionMinutes { get; init; } = 30;
+    public int MdnsQueryIntervalSeconds { get; init; } = 60;
     public int[] NetworkPorts { get; init; } =
     [
         22, 80, 443, 1883, 3000, 3001, 3306, 4000, 4173, 4200,

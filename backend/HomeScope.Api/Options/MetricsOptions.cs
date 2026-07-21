@@ -9,4 +9,6 @@ public sealed class MetricsOptions
     public string[] DiskPaths { get; init; } = [];
 
     public bool ExposeHostName { get; init; }
+
+    public bool IncludeNetwork { get; init; } = true;
 }

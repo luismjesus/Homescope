@@ -25,6 +25,14 @@ export type TemperatureMetrics = {
   sensor: string | null
 }
 
+export type NetworkMetrics = {
+  downloadBytesPerSecond: number | null
+  uploadBytesPerSecond: number | null
+  totalReceivedBytes: number
+  totalSentBytes: number
+  interfaceCount: number
+}
+
 export type SystemMetricsSnapshot = {
   collectedAtUtc: string
   platform: string
@@ -33,5 +41,6 @@ export type SystemMetricsSnapshot = {
   memory: MemoryMetrics
   disks: DiskMetrics[]
   temperature: TemperatureMetrics
+  network: NetworkMetrics
   uptimeSeconds: number
 }

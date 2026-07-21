@@ -1144,6 +1144,8 @@ input:focus-visible {
 .event-marker--warning { color: var(--amber); background: rgba(246, 199, 107, 0.07); }
 .event-marker--success { color: var(--mint); background: rgba(110, 231, 183, 0.07); }
 .event-marker--info { color: var(--blue); background: rgba(103, 189, 252, 0.07); }
+.event-marker--error { color: var(--red); background: rgba(248, 113, 113, 0.08); }
+.event-marker--neutral { color: var(--muted-light); background: rgba(148, 163, 184, 0.08); }
 
 .event-row > div {
   display: flex;
@@ -1469,7 +1471,25 @@ input:focus-visible {
 }
 
 .history-summary__metric strong {
-  font-size: 12px;
+    font-size: 12px;
+}
+
+.history-persistence {
+  display: flex;
+  margin-top: 18px;
+  padding: 12px;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted-light);
+  background: rgba(255, 255, 255, 0.018);
+  font-size: 9px;
+}
+
+.history-persistence--offline {
+  color: var(--red);
+  border-color: rgba(248, 113, 113, 0.2);
 }
 
 .availability-bars {
@@ -1591,10 +1611,9 @@ input:focus-visible {
   .table-panel,
   .history-panel,
   .history-summary { padding: 17px; }
-  .device-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .device-row { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .device-address { display: none; }
   .device-seen { align-items: flex-end; }
-  .device-row .icon-button { display: none; }
   .service-grid .service-card { grid-template-columns: auto 1fr auto; }
   .service-grid .service-card__metric { display: none; }
   .summary-strip { overflow-x: auto; }

@@ -28,6 +28,12 @@ builder.Services
     .Validate(ServiceMonitoringOptions.IsValid, "A configuração da monitorização de serviços é inválida.")
     .ValidateOnStart();
 
+builder.Services
+    .AddOptions<HistoryOptions>()
+    .Bind(builder.Configuration.GetSection(HistoryOptions.SectionName))
+    .Validate(HistoryOptions.IsValid, "A configuração do histórico é inválida.")
+    .ValidateOnStart();
+
 var allowedOrigins = builder.Configuration
     .GetSection($"{DashboardCorsOptions.SectionName}:AllowedOrigins")
     .Get<string[]>() ?? [];
@@ -48,6 +54,9 @@ builder.Services.AddCors(options =>
 builder.Services.AddSingleton<SystemMetricsCache>();
 builder.Services.AddSingleton<ISystemMetricsCollector, SystemMetricsCollector>();
 builder.Services.AddHostedService<SystemMetricsBackgroundService>();
+builder.Services.AddSingleton<HistoryEventStore>();
+builder.Services.AddSingleton<HistoryPostgresRepository>();
+builder.Services.AddHostedService<HistoryPersistenceBackgroundService>();
 builder.Services.AddHttpClient("ServiceMonitor", client =>
 {
     client.DefaultRequestHeaders.UserAgent.ParseAdd("HomeScope/0.2");
@@ -61,7 +70,12 @@ builder.Services.AddHttpClient("ServiceDiscovery", client =>
     UseProxy = false,
 });
 builder.Services.AddSingleton<ServiceAliasStore>();
+builder.Services.AddSingleton<DeviceAliasStore>();
+builder.Services.AddSingleton<MdnsNameResolver>();
+builder.Services.AddSingleton<IMdnsNameResolver>(services => services.GetRequiredService<MdnsNameResolver>());
+builder.Services.AddHostedService(services => services.GetRequiredService<MdnsNameResolver>());
 builder.Services.AddSingleton<INetworkDiscovery, NetworkDiscovery>();
+builder.Services.AddHostedService<NetworkDiscoveryBackgroundService>();
 builder.Services.AddSingleton<IServiceDiscovery, LocalServiceDiscovery>();
 builder.Services.AddSingleton<ServiceMonitorCache>();
 builder.Services.AddSingleton<IServiceMonitor, ServiceMonitor>();
@@ -105,9 +119,16 @@ app.MapGet("/api/v1/network/devices", (HttpContext context, INetworkDiscovery di
         : Results.Ok(snapshot);
 });
 
+app.MapGet("/api/v1/history", (HttpContext context, HistoryEventStore history, int? limit) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var safeLimit = Math.Clamp(limit ?? 100, 1, 500);
+    return Results.Ok(history.GetSnapshot(safeLimit));
+});
+
 app.MapPut("/api/v1/services/{id}/alias", async (
     string id,
-    ServiceAliasRequest request,
+    AliasRequest request,
     ServiceAliasStore aliases,
     ServiceMonitorCache cache,
     CancellationToken cancellationToken) =>
@@ -132,6 +153,24 @@ app.MapDelete("/api/v1/services/{id}/alias", async (
     return Results.NoContent();
 });
 
+app.MapPut("/api/v1/network/devices/{id}/alias", async (
+    string id,
+    AliasRequest request,
+    DeviceAliasStore aliases,
+    INetworkDiscovery discovery,
+    CancellationToken cancellationToken) =>
+{
+    var name = request.Name.Trim();
+    if (string.IsNullOrWhiteSpace(id) || id.Length > 160 || string.IsNullOrWhiteSpace(name) || name.Length > 80)
+    {
+        return Results.BadRequest(new { error = "O identificador ou nome do dispositivo é inválido." });
+    }
+
+    await aliases.SetAsync(id, name, cancellationToken);
+    discovery.RenameDevice(id, name);
+    return Results.NoContent();
+});
+
 app.Run();
 
-public sealed record ServiceAliasRequest(string Name);
+public sealed record AliasRequest(string Name);

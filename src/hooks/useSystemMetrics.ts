@@ -39,7 +39,7 @@ export function useSystemMetrics(): SystemMetricsState {
         setState(previous => ({
           connection: 'online',
           current: snapshot,
-          history: [...previous.history, snapshot].slice(-24),
+          history: [...previous.history, snapshot].slice(-120),
           error: null,
         }))
       } catch (error) {

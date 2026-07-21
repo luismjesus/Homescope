@@ -17,3 +17,17 @@ Accept: application/json
 
 GET {{HomeScopeApi}}/api/v1/network/devices
 Accept: application/json
+
+###
+
+PUT {{HomeScopeApi}}/api/v1/network/devices/device-mac-aa-bb-cc-dd-ee-ff/alias
+Content-Type: application/json
+
+{
+  "name": "Portátil da sala"
+}
+
+###
+
+GET {{HomeScopeApi}}/api/v1/history?limit=100
+Accept: application/json

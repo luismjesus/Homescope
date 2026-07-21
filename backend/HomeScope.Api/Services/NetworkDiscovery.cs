@@ -15,6 +15,9 @@ namespace HomeScope.Api.Services;
 public sealed partial class NetworkDiscovery(
     IHttpClientFactory httpClientFactory,
     IOptionsMonitor<ServiceMonitoringOptions> options,
+    DeviceAliasStore deviceAliases,
+    IMdnsNameResolver mdnsNames,
+    HistoryEventStore history,
     ILogger<NetworkDiscovery> logger) : INetworkDiscovery
 {
     private readonly SemaphoreSlim _scanLock = new(1, 1);
@@ -23,9 +26,26 @@ public sealed partial class NetworkDiscovery(
     private readonly Dictionary<string, TrackedService> _trackedServices = new(StringComparer.OrdinalIgnoreCase);
     private NetworkDeviceMonitoringSnapshot? _currentDevices;
     private ServiceCheckResult[] _currentServices = [];
-    private DateTimeOffset _lastScanUtc;
+    private DateTimeOffset _lastDeviceScanUtc;
+    private DateTimeOffset _lastServiceScanUtc;
 
     public NetworkDeviceMonitoringSnapshot? CurrentDevices => Volatile.Read(ref _currentDevices);
+
+    public void RenameDevice(string id, string name)
+    {
+        lock (_stateLock)
+        {
+            var current = _currentDevices;
+            if (current is null) return;
+
+            var devices = current.Devices
+                .Select(device => device.Id.Equals(id, StringComparison.OrdinalIgnoreCase)
+                    ? device with { Name = name, IsIdentified = true }
+                    : device)
+                .ToArray();
+            Volatile.Write(ref _currentDevices, current with { Devices = devices });
+        }
+    }
 
     public async Task<IReadOnlyList<ServiceCheckResult>> DiscoverServicesAsync(CancellationToken cancellationToken)
     {
@@ -38,7 +58,9 @@ public sealed partial class NetworkDiscovery(
         }
 
         var now = DateTimeOffset.UtcNow;
-        if (_lastScanUtc != default && now - _lastScanUtc < TimeSpan.FromSeconds(settings.NetworkScanIntervalSeconds))
+        var deviceScanDue = IsDue(_lastDeviceScanUtc, settings.NetworkScanIntervalSeconds, now);
+        var serviceScanDue = IsDue(_lastServiceScanUtc, settings.NetworkServiceScanIntervalSeconds, now);
+        if (!deviceScanDue && !serviceScanDue)
         {
             return Volatile.Read(ref _currentServices);
         }
@@ -47,7 +69,9 @@ public sealed partial class NetworkDiscovery(
         try
         {
             now = DateTimeOffset.UtcNow;
-            if (_lastScanUtc != default && now - _lastScanUtc < TimeSpan.FromSeconds(settings.NetworkScanIntervalSeconds))
+            deviceScanDue = IsDue(_lastDeviceScanUtc, settings.NetworkScanIntervalSeconds, now);
+            serviceScanDue = IsDue(_lastServiceScanUtc, settings.NetworkServiceScanIntervalSeconds, now);
+            if (!deviceScanDue && !serviceScanDue)
             {
                 return Volatile.Read(ref _currentServices);
             }
@@ -55,31 +79,49 @@ public sealed partial class NetworkDiscovery(
             var scopes = GetNetworkScopes();
             if (scopes.Count == 0)
             {
-                UpdateState([], [], now, settings);
+                UpdateState(deviceScanDue ? [] : null, serviceScanDue ? [] : null, now, settings);
                 return Volatile.Read(ref _currentServices);
             }
 
-            var hosts = EnumerateHosts(scopes, settings.MaxNetworkHosts);
-            var onlineAddresses = await ProbeHostsAsync(hosts, settings, cancellationToken);
-            var neighbours = await ReadNeighbourTableAsync(cancellationToken);
-            foreach (var neighbour in neighbours.Keys.Where(hosts.Contains))
+            IReadOnlyList<DiscoveredDevice>? devices = null;
+            IPAddress[] remoteAddresses;
+            if (deviceScanDue)
             {
-                onlineAddresses.Add(neighbour);
+                var hosts = EnumerateHosts(scopes, settings.MaxNetworkHosts);
+                var onlineAddresses = await ProbeHostsAsync(hosts, settings, cancellationToken);
+                var neighbours = await ReadNeighbourTableAsync(cancellationToken);
+                foreach (var neighbour in neighbours.Where(pair => pair.Value.IsReachable).Select(pair => pair.Key).Where(hosts.Contains))
+                {
+                    onlineAddresses.Add(neighbour);
+                }
+
+                var localAddresses = scopes.Select(scope => scope.LocalAddress).ToHashSet();
+                remoteAddresses = onlineAddresses
+                    .Where(address => !localAddresses.Contains(address))
+                    .OrderBy(ToUInt32)
+                    .ToArray();
+                var macAddresses = neighbours.ToDictionary(pair => pair.Key, pair => pair.Value.MacAddress);
+                devices = await BuildDiscoveredDevicesAsync(scopes, remoteAddresses, macAddresses, settings, cancellationToken);
+            }
+            else
+            {
+                remoteAddresses = CurrentDevices?.Devices
+                    .Where(device => device.Status == "online" && !device.IsLocalHost)
+                    .Select(device => IPAddress.TryParse(device.IpAddress, out var address) ? address : null)
+                    .Where(address => address is not null)
+                    .Cast<IPAddress>()
+                    .ToArray() ?? [];
             }
 
-            var localAddresses = scopes.Select(scope => scope.LocalAddress).ToHashSet();
-            var remoteAddresses = onlineAddresses
-                .Where(address => !localAddresses.Contains(address))
-                .OrderBy(ToUInt32)
-                .ToArray();
-            var services = await DiscoverNetworkServicesAsync(remoteAddresses, settings, cancellationToken);
-            var devices = await BuildDiscoveredDevicesAsync(scopes, remoteAddresses, neighbours, settings, cancellationToken);
+            var services = serviceScanDue
+                ? await DiscoverNetworkServicesAsync(remoteAddresses, settings, cancellationToken)
+                : null;
 
             UpdateState(devices, services, now, settings);
-            logger.LogInformation(
-                "Pesquisa da rede local concluída: {DeviceCount} dispositivos e {ServiceCount} serviços ativos.",
-                devices.Count,
-                services.Count);
+            logger.LogDebug(
+                "Pesquisa da rede concluída: presença={DeviceScan}, serviços={ServiceScan}.",
+                deviceScanDue,
+                serviceScanDue);
             return Volatile.Read(ref _currentServices);
         }
         finally
@@ -89,106 +131,181 @@ public sealed partial class NetworkDiscovery(
     }
 
     private void UpdateState(
-        IReadOnlyList<DiscoveredDevice> discoveredDevices,
-        IReadOnlyList<ServiceCheckResult> discoveredServices,
+        IReadOnlyList<DiscoveredDevice>? discoveredDevices,
+        IReadOnlyList<ServiceCheckResult>? discoveredServices,
         DateTimeOffset scannedAtUtc,
         ServiceAutoDiscoveryOptions settings)
     {
         lock (_stateLock)
         {
             var retention = TimeSpan.FromMinutes(settings.NetworkOfflineRetentionMinutes);
-            var activeDeviceIps = discoveredDevices.Select(device => device.IpAddress).ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-            foreach (var device in discoveredDevices)
+            if (discoveredDevices is not null)
             {
-                if (_trackedDevices.TryGetValue(device.IpAddress, out var previous))
+                var activeDeviceIps = discoveredDevices.Select(device => device.IpAddress).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                foreach (var device in discoveredDevices)
                 {
-                    _trackedDevices[device.IpAddress] = previous with
+                    var hasPrevious = _trackedDevices.TryGetValue(device.IpAddress, out var previous);
+                    if (!hasPrevious && !string.IsNullOrWhiteSpace(device.MacAddress))
                     {
-                        Name = device.Name,
-                        Description = device.Description,
-                        MacAddress = device.MacAddress ?? previous.MacAddress,
-                        LastSeenAtUtc = scannedAtUtc,
-                        IsIdentified = device.IsIdentified,
-                        IsLocalHost = device.IsLocalHost,
+                        var previousByMac = _trackedDevices.FirstOrDefault(pair =>
+                            pair.Value.MacAddress?.Equals(device.MacAddress, StringComparison.OrdinalIgnoreCase) == true);
+                        if (!string.IsNullOrWhiteSpace(previousByMac.Key))
+                        {
+                            previous = previousByMac.Value;
+                            hasPrevious = true;
+                            _trackedDevices.Remove(previousByMac.Key);
+                        }
+                    }
+
+                    if (hasPrevious && previous is not null)
+                    {
+                        var macAddress = device.MacAddress ?? previous.MacAddress;
+                        var displayName = ResolveDeviceName(device.IpAddress, macAddress, device.Name);
+                        if (!device.IsLocalHost && _lastDeviceScanUtc != default && previous.LastSeenAtUtc < _lastDeviceScanUtc)
+                        {
+                            history.Publish(
+                                "device",
+                                "device.rejoined",
+                                "info",
+                                $"{displayName} voltou à rede",
+                                $"Detetado novamente em {device.IpAddress}",
+                                BuildDeviceId(device.IpAddress, macAddress));
+                        }
+
+                        _trackedDevices[device.IpAddress] = previous with
+                        {
+                            Name = device.Name,
+                            Description = device.Description,
+                            IpAddress = device.IpAddress,
+                            MacAddress = macAddress,
+                            LastSeenAtUtc = scannedAtUtc,
+                            IsIdentified = device.IsIdentified,
+                            IsLocalHost = device.IsLocalHost,
+                        };
+                    }
+                    else
+                    {
+                        _trackedDevices[device.IpAddress] = new TrackedDevice(
+                            device.Name,
+                            device.Description,
+                            device.IpAddress,
+                            device.MacAddress,
+                            scannedAtUtc,
+                            scannedAtUtc,
+                            device.IsIdentified,
+                            device.IsLocalHost);
+
+                        if (!device.IsLocalHost)
+                        {
+                            var displayName = ResolveDeviceName(device.IpAddress, device.MacAddress, device.Name);
+                            var macDetail = string.IsNullOrWhiteSpace(device.MacAddress) ? string.Empty : $" · {device.MacAddress}";
+                            history.Publish(
+                                "device",
+                                "device.joined",
+                                displayName != "Dispositivo desconhecido" ? "info" : "warning",
+                                displayName != "Dispositivo desconhecido" ? $"{displayName} entrou na rede" : "Novo dispositivo por identificar",
+                                $"{device.IpAddress}{macDetail}",
+                                BuildDeviceId(device.IpAddress, device.MacAddress));
+                        }
+                    }
+                }
+
+                if (_lastDeviceScanUtc != default)
+                {
+                    foreach (var device in _trackedDevices.Values.Where(device =>
+                        !device.IsLocalHost
+                        && !activeDeviceIps.Contains(device.IpAddress)
+                        && device.LastSeenAtUtc == _lastDeviceScanUtc))
+                    {
+                        var displayName = ResolveDeviceName(device.IpAddress, device.MacAddress, device.Name);
+                        history.Publish(
+                            "device",
+                            "device.left",
+                            "neutral",
+                            $"{displayName} saiu da rede",
+                            $"Última deteção em {device.IpAddress}",
+                            BuildDeviceId(device.IpAddress, device.MacAddress));
+                    }
+                }
+
+                foreach (var staleIp in _trackedDevices
+                    .Where(pair => !activeDeviceIps.Contains(pair.Key) && scannedAtUtc - pair.Value.LastSeenAtUtc > retention)
+                    .Select(pair => pair.Key)
+                    .ToArray())
+                {
+                    _trackedDevices.Remove(staleIp);
+                }
+
+                var deviceSnapshots = _trackedDevices.Values
+                    .Select(device =>
+                    {
+                        var id = BuildDeviceId(device.IpAddress, device.MacAddress);
+                        var alias = ResolveDeviceAlias(device.IpAddress, device.MacAddress);
+                        var name = alias ?? device.Name;
+                        return new NetworkDeviceSnapshot(
+                            id,
+                            name,
+                            device.Description,
+                            device.IpAddress,
+                            device.MacAddress,
+                            activeDeviceIps.Contains(device.IpAddress) ? "online" : "offline",
+                            device.FirstSeenAtUtc,
+                            device.LastSeenAtUtc,
+                            scannedAtUtc - device.FirstSeenAtUtc < TimeSpan.FromMinutes(10),
+                            device.IsIdentified || alias is not null,
+                            device.IsLocalHost);
+                    })
+                    .OrderByDescending(device => device.Status == "online")
+                    .ThenBy(device => ParseAddress(device.IpAddress), Comparer<IPAddress>.Create((left, right) => ToUInt32(left).CompareTo(ToUInt32(right))))
+                    .ToArray();
+
+                _lastDeviceScanUtc = scannedAtUtc;
+                Volatile.Write(ref _currentDevices, new NetworkDeviceMonitoringSnapshot(scannedAtUtc, deviceSnapshots));
+            }
+
+            if (discoveredServices is not null)
+            {
+                var activeServiceIds = discoveredServices.Select(service => service.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                foreach (var service in discoveredServices)
+                {
+                    _trackedServices[service.Id] = new TrackedService(service, scannedAtUtc);
+                }
+
+                foreach (var pair in _trackedServices.Where(pair => !activeServiceIds.Contains(pair.Key)).ToArray())
+                {
+                    if (scannedAtUtc - pair.Value.LastSeenAtUtc > retention)
+                    {
+                        _trackedServices.Remove(pair.Key);
+                        continue;
+                    }
+
+                    var previous = pair.Value.Check;
+                    _trackedServices[pair.Key] = pair.Value with
+                    {
+                        Check = previous with
+                        {
+                            Status = "offline",
+                            Detail = $"Rede · sem resposta · {ReadEndpointFromDetail(previous.Detail)}",
+                            LatencyMs = null,
+                            CheckedAtUtc = scannedAtUtc,
+                        },
                     };
                 }
-                else
-                {
-                    _trackedDevices[device.IpAddress] = new TrackedDevice(
-                        device.Name,
-                        device.Description,
-                        device.IpAddress,
-                        device.MacAddress,
-                        scannedAtUtc,
-                        scannedAtUtc,
-                        device.IsIdentified,
-                        device.IsLocalHost);
-                }
+
+                var services = _trackedServices.Values
+                    .Select(value => value.Check)
+                    .OrderBy(service => service.Name, StringComparer.CurrentCultureIgnoreCase)
+                    .ToArray();
+
+                _lastServiceScanUtc = scannedAtUtc;
+                Volatile.Write(ref _currentServices, services);
             }
-
-            foreach (var staleIp in _trackedDevices
-                .Where(pair => !activeDeviceIps.Contains(pair.Key) && scannedAtUtc - pair.Value.LastSeenAtUtc > retention)
-                .Select(pair => pair.Key)
-                .ToArray())
-            {
-                _trackedDevices.Remove(staleIp);
-            }
-
-            var deviceSnapshots = _trackedDevices.Values
-                .Select(device => new NetworkDeviceSnapshot(
-                    $"device-{NormalizeId(device.IpAddress)}",
-                    device.Name,
-                    device.Description,
-                    device.IpAddress,
-                    device.MacAddress,
-                    activeDeviceIps.Contains(device.IpAddress) ? "online" : "offline",
-                    device.FirstSeenAtUtc,
-                    device.LastSeenAtUtc,
-                    scannedAtUtc - device.FirstSeenAtUtc < TimeSpan.FromMinutes(10),
-                    device.IsIdentified,
-                    device.IsLocalHost))
-                .OrderByDescending(device => device.Status == "online")
-                .ThenBy(device => ParseAddress(device.IpAddress), Comparer<IPAddress>.Create((left, right) => ToUInt32(left).CompareTo(ToUInt32(right))))
-                .ToArray();
-
-            var activeServiceIds = discoveredServices.Select(service => service.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var service in discoveredServices)
-            {
-                _trackedServices[service.Id] = new TrackedService(service, scannedAtUtc);
-            }
-
-            foreach (var pair in _trackedServices.Where(pair => !activeServiceIds.Contains(pair.Key)).ToArray())
-            {
-                if (scannedAtUtc - pair.Value.LastSeenAtUtc > retention)
-                {
-                    _trackedServices.Remove(pair.Key);
-                    continue;
-                }
-
-                var previous = pair.Value.Check;
-                _trackedServices[pair.Key] = pair.Value with
-                {
-                    Check = previous with
-                    {
-                        Status = "offline",
-                        Detail = $"Rede · sem resposta · {ReadEndpointFromDetail(previous.Detail)}",
-                        LatencyMs = null,
-                        CheckedAtUtc = scannedAtUtc,
-                    },
-                };
-            }
-
-            var services = _trackedServices.Values
-                .Select(value => value.Check)
-                .OrderBy(service => service.Name, StringComparer.CurrentCultureIgnoreCase)
-                .ToArray();
-
-            _lastScanUtc = scannedAtUtc;
-            Volatile.Write(ref _currentDevices, new NetworkDeviceMonitoringSnapshot(scannedAtUtc, deviceSnapshots));
-            Volatile.Write(ref _currentServices, services);
         }
     }
+
+    private static bool IsDue(DateTimeOffset lastScanUtc, int intervalSeconds, DateTimeOffset now) =>
+        lastScanUtc == default || now - lastScanUtc >= TimeSpan.FromSeconds(intervalSeconds);
 
     private static IReadOnlyList<NetworkScope> GetNetworkScopes()
     {
@@ -404,7 +521,7 @@ public sealed partial class NetworkDiscovery(
         return string.IsNullOrWhiteSpace(title) ? null : title[..Math.Min(title.Length, 80)];
     }
 
-    private static async Task<IReadOnlyList<DiscoveredDevice>> BuildDiscoveredDevicesAsync(
+    private async Task<IReadOnlyList<DiscoveredDevice>> BuildDiscoveredDevicesAsync(
         IReadOnlyList<NetworkScope> scopes,
         IReadOnlyList<IPAddress> remoteAddresses,
         IReadOnlyDictionary<IPAddress, string> neighbours,
@@ -429,11 +546,16 @@ public sealed partial class NetworkDiscovery(
             MaxDegreeOfParallelism = Math.Min(settings.MaxNetworkConcurrency, 32),
         }, async (address, token) =>
         {
-            var hostName = await TryResolveHostNameAsync(address, settings.NetworkConnectTimeoutMilliseconds * 2, token);
+            var mdnsName = settings.IncludeMdns ? mdnsNames.GetName(address) : null;
+            var hostName = mdnsName ?? await TryResolveHostNameAsync(address, settings.NetworkConnectTimeoutMilliseconds * 2, token);
             var identified = !string.IsNullOrWhiteSpace(hostName);
             devices.Add(new DiscoveredDevice(
                 identified ? hostName! : "Dispositivo desconhecido",
-                identified ? "Rede local · nome anunciado" : "Rede local · identidade por confirmar",
+                mdnsName is not null
+                    ? "Rede local · mDNS/Bonjour"
+                    : identified
+                        ? "Rede local · nome DNS"
+                        : "Rede local · identidade por confirmar",
                 address.ToString(),
                 neighbours.GetValueOrDefault(address),
                 identified,
@@ -461,16 +583,16 @@ public sealed partial class NetworkDiscovery(
         }
     }
 
-    private static async Task<IReadOnlyDictionary<IPAddress, string>> ReadNeighbourTableAsync(CancellationToken cancellationToken)
+    private static async Task<IReadOnlyDictionary<IPAddress, NeighbourEntry>> ReadNeighbourTableAsync(CancellationToken cancellationToken)
     {
         try
         {
             var result = OperatingSystem.IsWindows()
-                ? await RunProcessAsync("arp", ["-a"], TimeSpan.FromSeconds(3), cancellationToken)
+                ? await RunProcessAsync("netsh", ["interface", "ipv4", "show", "neighbors"], TimeSpan.FromSeconds(3), cancellationToken)
                 : await RunProcessAsync("ip", ["neigh", "show"], TimeSpan.FromSeconds(3), cancellationToken);
-            if (result.ExitCode != 0) return new Dictionary<IPAddress, string>();
+            if (result.ExitCode != 0) return new Dictionary<IPAddress, NeighbourEntry>();
 
-            var neighbours = new Dictionary<IPAddress, string>();
+            var neighbours = new Dictionary<IPAddress, NeighbourEntry>();
             foreach (var line in result.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
             {
                 var ipMatch = Ipv4Address().Match(line);
@@ -478,7 +600,7 @@ public sealed partial class NetworkDiscovery(
                 if (ipMatch.Success && macMatch.Success && IPAddress.TryParse(ipMatch.Value, out var address)
                     && IsPrivateAddress(address))
                 {
-                    neighbours[address] = NormalizeMac(macMatch.Value);
+                    neighbours[address] = new NeighbourEntry(NormalizeMac(macMatch.Value), IsReachableNeighbourLine(line));
                 }
             }
 
@@ -486,8 +608,16 @@ public sealed partial class NetworkDiscovery(
         }
         catch (Exception exception) when (exception is Win32Exception or IOException or InvalidOperationException or OperationCanceledException)
         {
-            return new Dictionary<IPAddress, string>();
+            return new Dictionary<IPAddress, NeighbourEntry>();
         }
+    }
+
+    private static bool IsReachableNeighbourLine(string line)
+    {
+        var state = line.TrimEnd().Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        return OperatingSystem.IsWindows()
+            ? state?.Equals("Reachable", StringComparison.OrdinalIgnoreCase) == true
+            : state is "REACHABLE" or "PERMANENT";
     }
 
     private static async Task<ProcessResult> RunProcessAsync(
@@ -595,6 +725,21 @@ public sealed partial class NetworkDiscovery(
 
     private static IPAddress ParseAddress(string value) => IPAddress.Parse(value);
 
+    private string ResolveDeviceName(string ipAddress, string? macAddress, string automaticName)
+        => ResolveDeviceAlias(ipAddress, macAddress) ?? automaticName;
+
+    private string? ResolveDeviceAlias(string ipAddress, string? macAddress)
+    {
+        var id = BuildDeviceId(ipAddress, macAddress);
+        var ipFallbackId = BuildDeviceId(ipAddress, null);
+        return deviceAliases.Get(id) ?? deviceAliases.Get(ipFallbackId);
+    }
+
+    private static string BuildDeviceId(string ipAddress, string? macAddress) =>
+        string.IsNullOrWhiteSpace(macAddress)
+            ? $"device-ip-{NormalizeId(ipAddress)}"
+            : $"device-mac-{NormalizeId(macAddress)}";
+
     private static string NormalizeId(string value) => NonIdentifier().Replace(value.ToLowerInvariant(), "-").Trim('-');
 
     [GeneratedRegex("<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant)]
@@ -619,6 +764,7 @@ public sealed partial class NetworkDiscovery(
     private sealed record DiscoveredDevice(string Name, string Description, string IpAddress, string? MacAddress, bool IsIdentified, bool IsLocalHost);
     private sealed record TrackedDevice(string Name, string Description, string IpAddress, string? MacAddress, DateTimeOffset FirstSeenAtUtc, DateTimeOffset LastSeenAtUtc, bool IsIdentified, bool IsLocalHost);
     private sealed record TrackedService(ServiceCheckResult Check, DateTimeOffset LastSeenAtUtc);
+    private sealed record NeighbourEntry(string MacAddress, bool IsReachable);
     private sealed record HttpProbeResult(int StatusCode, string? Title, double LatencyMs);
     private sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError);
 }

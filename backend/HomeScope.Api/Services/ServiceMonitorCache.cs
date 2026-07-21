@@ -2,7 +2,7 @@ using HomeScope.Api.Models;
 
 namespace HomeScope.Api.Services;
 
-public sealed class ServiceMonitorCache(ServiceAliasStore aliases)
+public sealed class ServiceMonitorCache(ServiceAliasStore aliases, HistoryEventStore history)
 {
     private readonly object _sync = new();
     private ServiceMonitoringSnapshot? _current;
@@ -36,6 +36,29 @@ public sealed class ServiceMonitorCache(ServiceAliasStore aliases)
                     lastChangedAtUtc,
                     availableSinceUtc);
             }).ToArray();
+
+            foreach (var service in services)
+            {
+                if (!previousById.TryGetValue(service.Id, out var previous)
+                    || string.Equals(previous.Status, service.Status, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var (eventType, severity, title) = service.Status switch
+                {
+                    "operational" => ("service.recovered", "success", $"{service.Name} recuperou"),
+                    "warning" => ("service.warning", "warning", $"{service.Name} apresenta problemas"),
+                    _ => ("service.offline", "error", $"{service.Name} ficou indisponível"),
+                };
+                history.Publish(
+                    "service",
+                    eventType,
+                    severity,
+                    title,
+                    service.Detail,
+                    service.Id);
+            }
 
             Volatile.Write(ref _current, new ServiceMonitoringSnapshot(DateTimeOffset.UtcNow, services));
         }

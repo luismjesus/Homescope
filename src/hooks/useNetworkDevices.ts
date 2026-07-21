@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getNetworkDevices } from '../api/homeScopeApi'
 import { appConfig } from '../config'
 import type { NetworkDeviceMonitoringSnapshot } from '../types/networkDevices'
@@ -8,16 +8,18 @@ type NetworkDevicesState = {
   connection: MetricsConnectionState
   current: NetworkDeviceMonitoringSnapshot | null
   error: string | null
+  refresh: () => void
 }
 
-const initialState: NetworkDevicesState = {
+const initialState: Omit<NetworkDevicesState, 'refresh'> = {
   connection: appConfig.mode === 'live' ? 'connecting' : 'demo',
   current: null,
   error: null,
 }
 
 export function useNetworkDevices(): NetworkDevicesState {
-  const [state, setState] = useState<NetworkDevicesState>(initialState)
+  const [state, setState] = useState<Omit<NetworkDevicesState, 'refresh'>>(initialState)
+  const [refreshVersion, setRefreshVersion] = useState(0)
 
   useEffect(() => {
     if (appConfig.mode !== 'live') return
@@ -44,14 +46,15 @@ export function useNetworkDevices(): NetworkDevicesState {
     }
 
     void refresh()
-    const timer = window.setInterval(refresh, 10_000)
+    const timer = window.setInterval(refresh, 5_000)
 
     return () => {
       disposed = true
       window.clearInterval(timer)
       activeRequest?.abort()
     }
-  }, [])
+  }, [refreshVersion])
 
-  return state
+  const refresh = useCallback(() => setRefreshVersion(version => version + 1), [])
+  return { ...state, refresh }
 }

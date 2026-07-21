@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Net.NetworkInformation;
 using HomeScope.Api.Models;
 using HomeScope.Api.Options;
 using Microsoft.Extensions.Options;
@@ -11,6 +12,7 @@ public sealed class SystemMetricsCollector(
 {
     private readonly LinuxMetricsReader _linux = new();
     private readonly WindowsMetricsReader _windows = new();
+    private NetworkCounters? _previousNetworkCounters;
 
     public async Task<SystemMetricsSnapshot> CollectAsync(CancellationToken cancellationToken)
     {
@@ -24,6 +26,7 @@ public sealed class SystemMetricsCollector(
 
         var memory = ReadMemory();
         var disks = ReadDisks();
+        var network = options.Value.IncludeNetwork ? ReadNetwork() : new NetworkMetrics(null, null, 0, 0, 0);
         var temperature = OperatingSystem.IsLinux()
             ? _linux.ReadTemperature()
             : OperatingSystem.IsWindows()
@@ -38,6 +41,7 @@ public sealed class SystemMetricsCollector(
             memory,
             disks,
             temperature,
+            network,
             Math.Max(0, Environment.TickCount64 / 1000));
     }
 
@@ -122,6 +126,57 @@ public sealed class SystemMetricsCollector(
         return results;
     }
 
+    private NetworkMetrics ReadNetwork()
+    {
+        var receivedBytes = 0L;
+        var sentBytes = 0L;
+        var interfaceCount = 0;
+
+        foreach (var networkInterface in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (networkInterface.OperationalStatus != OperationalStatus.Up
+                || networkInterface.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel)
+            {
+                continue;
+            }
+
+            try
+            {
+                var properties = networkInterface.GetIPProperties();
+                if (!properties.GatewayAddresses.Any(gateway => !gateway.Address.Equals(System.Net.IPAddress.Any)
+                    && !gateway.Address.Equals(System.Net.IPAddress.IPv6Any)))
+                {
+                    continue;
+                }
+
+                var statistics = networkInterface.GetIPStatistics();
+                receivedBytes += statistics.BytesReceived;
+                sentBytes += statistics.BytesSent;
+                interfaceCount++;
+            }
+            catch (NetworkInformationException)
+            {
+                // Algumas interfaces virtuais desaparecem durante a leitura.
+            }
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        double? downloadRate = null;
+        double? uploadRate = null;
+        if (_previousNetworkCounters is { } previous)
+        {
+            var elapsedSeconds = (now - previous.CollectedAtUtc).TotalSeconds;
+            if (elapsedSeconds > 0 && receivedBytes >= previous.ReceivedBytes && sentBytes >= previous.SentBytes)
+            {
+                downloadRate = Math.Round((receivedBytes - previous.ReceivedBytes) / elapsedSeconds, 1);
+                uploadRate = Math.Round((sentBytes - previous.SentBytes) / elapsedSeconds, 1);
+            }
+        }
+
+        _previousNetworkCounters = new NetworkCounters(now, receivedBytes, sentBytes);
+        return new NetworkMetrics(downloadRate, uploadRate, receivedBytes, sentBytes, interfaceCount);
+    }
+
     private static string GetDefaultDiskPath()
     {
         if (OperatingSystem.IsLinux())
@@ -154,4 +209,6 @@ public sealed class SystemMetricsCollector(
         _windows.Dispose();
         GC.SuppressFinalize(this);
     }
+
+    private sealed record NetworkCounters(DateTimeOffset CollectedAtUtc, long ReceivedBytes, long SentBytes);
 }

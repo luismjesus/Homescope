@@ -34,12 +34,14 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { renameMonitoredService } from './api/homeScopeApi'
+import { renameMonitoredService, renameNetworkDevice } from './api/homeScopeApi'
 import { appConfig } from './config'
+import { useHistory } from './hooks/useHistory'
 import { useNetworkDevices } from './hooks/useNetworkDevices'
 import { useServiceMonitoring } from './hooks/useServiceMonitoring'
 import { useSystemMetrics, type MetricsConnectionState } from './hooks/useSystemMetrics'
 import type { NetworkDeviceSnapshot } from './types/networkDevices'
+import type { HistoryEventSnapshot, HistorySnapshot } from './types/history'
 import type { ServiceStatusSnapshot } from './types/serviceMonitoring'
 import type { SystemMetricsSnapshot } from './types/systemMetrics'
 import { buildSparklinePoints, formatBytes, formatDuration, formatMetric } from './utils/formatMetrics'
@@ -69,6 +71,15 @@ type Service = {
   latency: string
   uptime: string
   icon: LucideIcon
+}
+
+type HistoryEvent = {
+  id: string
+  title: string
+  detail: string
+  time: string
+  tone: 'success' | 'warning' | 'error' | 'info' | 'neutral'
+  eventType: string
 }
 
 const navigation: { id: View; label: string; icon: LucideIcon }[] = [
@@ -183,30 +194,38 @@ const demoServices: Service[] = [
   },
 ]
 
-const events = [
+const demoEvents: HistoryEvent[] = [
   {
+    id: 'demo-device-joined',
     title: 'Dispositivo desconhecido detetado',
     detail: '192.168.1.67 entrou na rede',
     time: 'Há 2 min',
     tone: 'warning',
+    eventType: 'device.joined',
   },
   {
+    id: 'demo-service-recovered',
     title: 'Plex Media recuperou',
     detail: 'Indisponível durante 2 min e 14 s',
     time: 'Hoje, 18:42',
     tone: 'success',
+    eventType: 'service.recovered',
   },
   {
+    id: 'demo-disk-warning',
     title: 'Utilização de disco acima de 70%',
     detail: 'Volume /media está com 72% de utilização',
     time: 'Hoje, 15:10',
     tone: 'info',
+    eventType: 'system.disk-warning',
   },
   {
+    id: 'demo-device-left',
     title: 'Tablet saiu da rede',
     detail: 'Última atividade em 192.168.1.58',
     time: 'Ontem, 23:14',
     tone: 'neutral',
+    eventType: 'device.left',
   },
 ]
 
@@ -250,9 +269,9 @@ const liveViewCopy: Record<View, { eyebrow: string; title: string; description: 
     description: 'Serviços do servidor e de outros equipamentos da rede local detetados automaticamente.',
   },
   history: {
-    eyebrow: 'Módulo em demonstração',
+    eyebrow: 'Eventos reais',
     title: 'Histórico',
-    description: 'A persistência ainda não está ligada; os incidentes apresentados nesta página são fictícios.',
+    description: 'Entradas e saídas de dispositivos, falhas e recuperações registadas pela HomeScope API.',
   },
 }
 
@@ -378,14 +397,59 @@ function ServerHealth({
   )
 }
 
-function NetworkChart({ isLive }: { isLive: boolean }) {
+function buildNetworkChartPoints(values: number[], maximum: number): string {
+  const samples = values.length === 1 ? [values[0], values[0]] : values
+  return samples.map((value, index) => {
+    const x = index * (600 / Math.max(samples.length - 1, 1))
+    const y = 200 - (value / maximum) * 180
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+}
+
+function NetworkChart({ isLive, history }: { isLive: boolean; history: SystemMetricsSnapshot[] }) {
   if (isLive) {
+    const samples = history.filter(sample => sample.network?.downloadBytesPerSecond !== null
+      && sample.network?.downloadBytesPerSecond !== undefined
+      && sample.network?.uploadBytesPerSecond !== null
+      && sample.network?.uploadBytesPerSecond !== undefined)
+    const downloadValues = samples.map(sample => sample.network.downloadBytesPerSecond ?? 0)
+    const uploadValues = samples.map(sample => sample.network.uploadBytesPerSecond ?? 0)
+    const maximum = Math.max(1, ...downloadValues, ...uploadValues)
+    const downloadPoints = buildNetworkChartPoints(downloadValues, maximum)
+    const uploadPoints = buildNetworkChartPoints(uploadValues, maximum)
+    const latest = samples[samples.length - 1]
+
+    if (!latest) {
+      return (
+        <article className="panel network-chart network-chart--pending">
+          <span className="icon-box icon-box--large"><Network size={21} /></span>
+          <span className="panel-kicker">A recolher</span>
+          <h3>Tráfego do servidor</h3>
+          <p>A velocidade aparece depois da segunda amostra dos contadores da interface ativa.</p>
+        </article>
+      )
+    }
+
     return (
-      <article className="panel network-chart network-chart--pending">
-        <span className="icon-box icon-box--large"><Network size={21} /></span>
-        <span className="panel-kicker">Próximo módulo</span>
-        <h3>Atividade da rede</h3>
-        <p>Este painel fica sem valores inventados enquanto a recolha de tráfego de rede não estiver ligada.</p>
+      <article className="panel network-chart">
+        <div className="network-chart__head">
+          <div><span className="panel-kicker">Amostras recentes</span><h3>Tráfego do servidor</h3></div>
+          <div className="chart-legend">
+            <span><i className="legend-dot legend-dot--download" /> {formatBytes(latest.network.downloadBytesPerSecond)}/s</span>
+            <span><i className="legend-dot legend-dot--upload" /> {formatBytes(latest.network.uploadBytesPerSecond)}/s</span>
+          </div>
+        </div>
+        <div className="chart-wrap">
+          <div className="chart-axis"><span>{formatBytes(maximum)}/s</span><span>{formatBytes(maximum * 0.75)}/s</span><span>{formatBytes(maximum * 0.5)}/s</span><span>{formatBytes(maximum * 0.25)}/s</span><span>0</span></div>
+          <svg className="main-chart" viewBox="0 0 600 210" preserveAspectRatio="none" role="img" aria-label="Gráfico da atividade real da rede">
+            <defs><linearGradient id="live-download-area" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6ee7b7" stopOpacity="0.32" /><stop offset="100%" stopColor="#6ee7b7" stopOpacity="0" /></linearGradient></defs>
+            {[20, 65, 110, 155, 200].map((y) => <line key={y} x1="0" y1={y} x2="600" y2={y} className="chart-grid" />)}
+            <path d={`M ${downloadPoints.split(' ').join(' L ')} L 600,210 L 0,210 Z`} fill="url(#live-download-area)" />
+            <polyline points={downloadPoints} className="chart-line chart-line--download" fill="none" />
+            <polyline points={uploadPoints} className="chart-line chart-line--upload" fill="none" />
+          </svg>
+        </div>
+        <div className="chart-labels"><span>{new Date(samples[0].collectedAtUtc).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}</span><span>{samples.length} amostras</span><span>Agora</span></div>
       </article>
     )
   }
@@ -548,13 +612,28 @@ function ServiceCards({
   )
 }
 
-function EventList({ expanded = false }: { expanded?: boolean }) {
-  const visibleEvents = expanded ? [...events, ...events.slice(1, 3).map((event, index) => ({ ...event, title: index === 0 ? 'Rotina de backup concluída' : 'Atualização do sistema disponível', detail: index === 0 ? 'Backup incremental guardado com sucesso' : '12 pacotes podem ser atualizados', time: index === 0 ? 'Ontem, 03:00' : '17 jul., 20:16', tone: index === 0 ? 'success' : 'info' }))] : events
+function toHistoryEventViewModel(historyEvent: HistoryEventSnapshot, now: Date): HistoryEvent {
+  return {
+    id: historyEvent.id,
+    title: historyEvent.title,
+    detail: historyEvent.detail,
+    time: formatLastSeen(historyEvent.occurredAtUtc, now),
+    tone: historyEvent.severity,
+    eventType: historyEvent.eventType,
+  }
+}
+
+function EventList({ items, expanded = false }: { items: HistoryEvent[]; expanded?: boolean }) {
+  const visibleEvents = expanded ? items : items.slice(0, 4)
+  if (visibleEvents.length === 0) {
+    return <div className="empty-state"><History size={24} /><strong>Ainda sem eventos</strong><span>As próximas entradas, saídas, falhas e recuperações aparecem aqui.</span></div>
+  }
+
   return (
     <div className="event-list">
-      {visibleEvents.map((event, index) => (
-        <div className="event-row" key={`${event.title}-${index}`}>
-          <span className={`event-marker event-marker--${event.tone}`}>{event.tone === 'success' ? <Check size={14} /> : event.tone === 'warning' ? <WifiOff size={14} /> : <Activity size={14} />}</span>
+      {visibleEvents.map((event) => (
+        <div className="event-row" key={event.id}>
+          <span className={`event-marker event-marker--${event.tone}`}>{event.tone === 'success' ? <Check size={14} /> : event.tone === 'warning' || event.tone === 'error' ? <WifiOff size={14} /> : <Activity size={14} />}</span>
           <div><strong>{event.title}</strong><span>{event.detail}</span></div>
           <time>{event.time}</time>
         </div>
@@ -571,6 +650,7 @@ function Overview({
   serviceItems,
   serviceConnection,
   deviceItems,
+  activityEvents,
 }: {
   navigate: (view: View) => void
   metrics: SystemMetricsSnapshot | null
@@ -579,6 +659,7 @@ function Overview({
   serviceItems: Service[]
   serviceConnection: MetricsConnectionState
   deviceItems: Device[]
+  activityEvents: HistoryEvent[]
 }) {
   const isLive = appConfig.mode === 'live'
   const primaryDisk = metrics?.disks[0]
@@ -598,7 +679,7 @@ function Overview({
 
       <section className="overview-grid">
         <ServerHealth metrics={metrics} connection={connection} />
-        <NetworkChart isLive={isLive} />
+        <NetworkChart isLive={isLive} history={history} />
       </section>
 
       <section className="content-grid">
@@ -615,7 +696,7 @@ function Overview({
           </article>
           <article className="panel incident-preview">
             <SectionHeading title="Atividade recente" />
-            <EventList />
+            <EventList items={activityEvents} />
             <button className="panel-link" type="button" onClick={() => navigate('history')}>Abrir histórico <ChevronRight size={16} /></button>
           </article>
         </div>
@@ -624,12 +705,48 @@ function Overview({
   )
 }
 
-function DevicesView({ items, connection }: { items: Device[]; connection: MetricsConnectionState }) {
+function DevicesView({
+  items,
+  connection,
+  onRefresh,
+}: {
+  items: Device[]
+  connection: MetricsConnectionState
+  onRefresh: () => void
+}) {
   const [query, setQuery] = useState('')
+  const [editing, setEditing] = useState<Device | null>(null)
+  const [aliasName, setAliasName] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
   const filtered = useMemo(() => items.filter((device) => `${device.name} ${device.ip} ${device.mac} ${device.description}`.toLowerCase().includes(query.toLowerCase())), [items, query])
   const onlineCount = items.filter(device => device.status === 'online').length
   const offlineCount = items.filter(device => device.status === 'offline').length
   const unidentifiedCount = items.filter(device => !device.isIdentified).length
+
+  const startRename = (device: Device) => {
+    setEditing(device)
+    setAliasName(device.name)
+    setRenameError(null)
+  }
+
+  const submitRename = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!editing || !aliasName.trim()) return
+
+    setSaving(true)
+    setRenameError(null)
+    try {
+      await renameNetworkDevice(editing.id, aliasName.trim())
+      setEditing(null)
+      onRefresh()
+    } catch (error) {
+      setRenameError(error instanceof Error ? error.message : 'Não foi possível renomear o dispositivo.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <section className="page-section">
       <div className="summary-strip">
@@ -644,9 +761,24 @@ function DevicesView({ items, connection }: { items: Device[]; connection: Metri
         </div>
         {filtered.length ? <div className="device-list">{filtered.map((device) => {
           const Icon = device.icon
-          return <div className="device-row" key={device.id}><span className="device-icon"><Icon size={19} /></span><div className="device-main"><div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div><span>{device.description}</span></div><div className="device-address"><strong>{device.ip}</strong><span>{device.mac}</span></div><div className="device-seen"><span className={`status-label status-label--${device.status}`}><StatusDot status={device.status} />{device.status === 'online' ? 'Online' : device.status === 'idle' ? 'Inativo' : 'Offline'}</span><small>{device.lastSeen}</small></div><button className="icon-button icon-button--quiet" type="button" aria-label={`Mais opções para ${device.name}`}><MoreHorizontal size={18} /></button></div>
+          return <div className="device-row" key={device.id}><span className="device-icon"><Icon size={19} /></span><div className="device-main"><div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div><span>{device.description}</span></div><div className="device-address"><strong>{device.ip}</strong><span>{device.mac}</span></div><div className="device-seen"><span className={`status-label status-label--${device.status}`}><StatusDot status={device.status} />{device.status === 'online' ? 'Online' : device.status === 'idle' ? 'Inativo' : 'Offline'}</span><small>{device.lastSeen}</small></div><button className="icon-button icon-button--quiet" type="button" disabled={connection === 'demo'} onClick={() => startRename(device)} aria-label={`Renomear ${device.name}`} title={connection === 'demo' ? 'Disponível no modo real' : 'Renomear dispositivo'}><Pencil size={16} /></button></div>
         })}</div> : <div className="empty-state"><Search size={24} /><strong>{connection === 'connecting' ? 'A pesquisar a rede…' : 'Nenhum dispositivo encontrado'}</strong><span>{connection === 'offline' ? 'Reinicia a HomeScope API para carregar este módulo.' : 'Experimenta pesquisar outro nome, IP ou MAC.'}</span></div>}
       </article>
+      {editing && (
+        <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setEditing(null)}>
+          <form className="rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-device-title" onSubmit={submitRename}>
+            <span className="icon-box"><Pencil size={17} /></span>
+            <h2 id="rename-device-title">Renomear dispositivo</h2>
+            <p>O novo nome fica associado a este equipamento e guardado apenas nesta instalação do HomeScope.</p>
+            <label><span>Nome apresentado</span><input autoFocus maxLength={80} value={aliasName} onChange={(event) => setAliasName(event.target.value)} /></label>
+            {renameError && <div className="rename-dialog__error">{renameError}</div>}
+            <div className="rename-dialog__actions">
+              <button type="button" onClick={() => setEditing(null)} disabled={saving}>Cancelar</button>
+              <button type="submit" disabled={saving || !aliasName.trim()}>{saving ? 'A guardar…' : 'Guardar nome'}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   )
 }
@@ -725,22 +857,34 @@ function ServicesView({
   )
 }
 
-function HistoryView() {
+function persistenceLabel(mode: HistorySnapshot['persistenceMode'] | undefined): string {
+  return mode === 'postgresql'
+    ? 'PostgreSQL ativo'
+    : mode === 'database-unavailable'
+      ? 'PostgreSQL indisponível · memória ativa'
+      : mode === 'database-connecting'
+        ? 'A ligar ao PostgreSQL'
+        : mode === 'database-unconfigured'
+          ? 'PostgreSQL por configurar'
+          : 'Memória desta execução'
+}
+
+function HistoryView({ items, snapshot, connection }: { items: HistoryEvent[]; snapshot: HistorySnapshot | null; connection: MetricsConnectionState }) {
+  const failureCount = items.filter(event => event.eventType === 'service.offline' || event.eventType === 'service.warning').length
+  const recoveryCount = items.filter(event => event.eventType === 'service.recovered').length
   return (
     <section className="page-section history-layout">
       <article className="panel history-panel">
-        <div className="history-date"><span>Hoje</span><i /></div>
-        <EventList expanded />
+        <div className="history-date"><span>Atividade recente</span><i /></div>
+        <EventList items={items} expanded />
       </article>
       <aside className="panel history-summary">
-        <span className="panel-kicker">Últimos 30 dias</span>
+        <span className="panel-kicker">Estado do registo</span>
         <h3>Resumo de incidentes</h3>
-        <div className="history-summary__metric"><span>Disponibilidade</span><strong>99,94%</strong></div>
-        <div className="history-summary__metric"><span>Incidentes</span><strong>3</strong></div>
-        <div className="history-summary__metric"><span>Tempo médio de recuperação</span><strong>2m 18s</strong></div>
-        <div className="availability-bars" aria-label="Disponibilidade dos últimos sete dias">
-          {[98, 100, 100, 96, 100, 100, 100].map((value, index) => <span key={index}><i style={{ height: `${value}%` }} /><small>{['S', 'T', 'Q', 'Q', 'S', 'S', 'D'][index]}</small></span>)}
-        </div>
+        <div className="history-summary__metric"><span>Eventos carregados</span><strong>{items.length}</strong></div>
+        <div className="history-summary__metric"><span>Falhas e avisos</span><strong>{failureCount}</strong></div>
+        <div className="history-summary__metric"><span>Recuperações</span><strong>{recoveryCount}</strong></div>
+        <div className={`history-persistence history-persistence--${connection}`}><Database size={16} /><span>{connection === 'offline' ? 'API indisponível' : persistenceLabel(snapshot?.persistenceMode)}</span></div>
       </aside>
     </section>
   )
@@ -753,6 +897,7 @@ export default function App() {
   const metricsState = useSystemMetrics()
   const serviceState = useServiceMonitoring()
   const deviceState = useNetworkDevices()
+  const historyState = useHistory()
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000)
@@ -771,6 +916,12 @@ export default function App() {
       ? (deviceState.current?.devices.map(device => toDeviceViewModel(device, now)) ?? [])
       : demoDevices,
     [deviceState.current, isLive, now],
+  )
+  const historyItems = useMemo(
+    () => isLive
+      ? (historyState.current?.events.map(event => toHistoryEventViewModel(event, now)) ?? [])
+      : demoEvents,
+    [historyState.current, isLive, now],
   )
   const currentCopy = isLive ? liveViewCopy[activeView] : viewCopy[activeView]
   const connectionStatus: DeviceStatus | ServiceStatus = metricsState.connection === 'online'
@@ -814,7 +965,7 @@ export default function App() {
         <div className="sidebar-bottom">
           <div className="demo-card">
             <span><ShieldCheck size={18} /></span>
-            <div><strong>{isLive ? 'Modo híbrido' : 'Modo demo'}</strong><small>{isLive ? 'Métricas, rede e serviços reais' : 'Dados fictícios ativos'}</small></div>
+            <div><strong>{isLive ? 'Modo real' : 'Modo demo'}</strong><small>{isLive ? 'Métricas, rede, serviços e histórico' : 'Dados fictícios ativos'}</small></div>
           </div>
           <button className="nav-item" type="button"><Settings size={19} /><span>Definições</span></button>
           <div className="profile-card">
@@ -847,10 +998,10 @@ export default function App() {
             <div className="quick-status"><Router size={20} /><div><span>{isLive ? 'Recolha' : 'Internet'}</span><strong>{isLive ? `A cada ${Math.round(appConfig.metricsRefreshMs / 1000)}s` : '942 Mbps'}</strong></div><span className="quick-status__ping">{isLive ? (metricsState.connection === 'online' ? 'ativa' : '—') : '14 ms'}</span></div>
           </header>
 
-          {activeView === 'overview' && <Overview navigate={navigate} metrics={metricsState.current} history={metricsState.history} connection={metricsState.connection} serviceItems={serviceItems} serviceConnection={serviceState.connection} deviceItems={deviceItems} />}
-          {activeView === 'devices' && <DevicesView items={deviceItems} connection={deviceState.connection} />}
+          {activeView === 'overview' && <Overview navigate={navigate} metrics={metricsState.current} history={metricsState.history} connection={metricsState.connection} serviceItems={serviceItems} serviceConnection={serviceState.connection} deviceItems={deviceItems} activityEvents={historyItems} />}
+          {activeView === 'devices' && <DevicesView items={deviceItems} connection={deviceState.connection} onRefresh={deviceState.refresh} />}
           {activeView === 'services' && <ServicesView items={serviceItems} connection={serviceState.connection} onRefresh={serviceState.refresh} />}
-          {activeView === 'history' && <HistoryView />}
+          {activeView === 'history' && <HistoryView items={historyItems} snapshot={historyState.current} connection={historyState.connection} />}
         </div>
       </main>
     </div>
