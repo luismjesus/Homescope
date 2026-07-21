@@ -10,7 +10,7 @@ public sealed class SystemMetricsCollector(
     IOptions<MetricsOptions> options,
     ILogger<SystemMetricsCollector> logger) : ISystemMetricsCollector, IDisposable
 {
-    private readonly LinuxMetricsReader _linux = new();
+    private readonly LinuxMetricsReader _linux = new(options.Value.ProcPath, options.Value.SysPath);
     private readonly WindowsMetricsReader _windows = new();
     private NetworkCounters? _previousNetworkCounters;
 
@@ -36,13 +36,13 @@ public sealed class SystemMetricsCollector(
         return new SystemMetricsSnapshot(
             DateTimeOffset.UtcNow,
             GetPlatformName(),
-            options.Value.ExposeHostName ? Environment.MachineName : null,
-            new CpuMetrics(cpuUsage, Environment.ProcessorCount),
+            options.Value.ExposeHostName ? ReadHostName() : null,
+            new CpuMetrics(cpuUsage, ReadLogicalProcessorCount()),
             memory,
             disks,
             temperature,
             network,
-            Math.Max(0, Environment.TickCount64 / 1000));
+            ReadUptimeSeconds());
     }
 
     private double? ReadCpuUsage()
@@ -83,7 +83,7 @@ public sealed class SystemMetricsCollector(
 
         var requestedPaths = configuredPaths.Length > 0
             ? configuredPaths
-            : [GetDefaultDiskPath()];
+            : [GetDefaultDiskPath(options.Value.HostRootPath)];
 
         var availableDrives = DriveInfo.GetDrives()
             .Where(drive => drive.IsReady)
@@ -108,9 +108,10 @@ public sealed class SystemMetricsCollector(
                 }
 
                 var usedBytes = drive.TotalSize - drive.AvailableFreeSpace;
+                var isHostRoot = IsSamePath(fullPath, options.Value.HostRootPath);
                 results.Add(new DiskMetrics(
-                    string.IsNullOrWhiteSpace(drive.VolumeLabel) ? drive.Name : drive.VolumeLabel,
-                    drive.RootDirectory.FullName,
+                    isHostRoot ? "Host /" : string.IsNullOrWhiteSpace(drive.VolumeLabel) ? drive.Name : drive.VolumeLabel,
+                    isHostRoot ? "/" : drive.RootDirectory.FullName,
                     string.IsNullOrWhiteSpace(drive.DriveFormat) ? null : drive.DriveFormat,
                     drive.TotalSize,
                     usedBytes,
@@ -177,11 +178,23 @@ public sealed class SystemMetricsCollector(
         return new NetworkMetrics(downloadRate, uploadRate, receivedBytes, sentBytes, interfaceCount);
     }
 
-    private static string GetDefaultDiskPath()
+    private string ReadHostName() => OperatingSystem.IsLinux()
+        ? _linux.ReadHostName() ?? Environment.MachineName
+        : Environment.MachineName;
+
+    private int ReadLogicalProcessorCount() => OperatingSystem.IsLinux()
+        ? _linux.ReadLogicalProcessorCount() ?? Environment.ProcessorCount
+        : Environment.ProcessorCount;
+
+    private long ReadUptimeSeconds() => OperatingSystem.IsLinux()
+        ? _linux.ReadUptimeSeconds() ?? Math.Max(0, Environment.TickCount64 / 1000)
+        : Math.Max(0, Environment.TickCount64 / 1000);
+
+    private static string GetDefaultDiskPath(string hostRootPath)
     {
         if (OperatingSystem.IsLinux())
         {
-            return "/";
+            return string.IsNullOrWhiteSpace(hostRootPath) ? "/" : hostRootPath;
         }
 
         return Path.GetPathRoot(AppContext.BaseDirectory) ?? AppContext.BaseDirectory;
@@ -203,6 +216,15 @@ public sealed class SystemMetricsCollector(
 
     private static StringComparer StringComparerForCurrentPlatform() =>
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+    private static bool IsSamePath(string path, string candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate)) return false;
+        return string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate)),
+            StringComparisonForCurrentPlatform());
+    }
 
     public void Dispose()
     {

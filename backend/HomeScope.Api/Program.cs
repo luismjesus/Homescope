@@ -14,8 +14,10 @@ if (args.Length > 0)
 builder.Services
     .AddOptions<MetricsOptions>()
     .Bind(builder.Configuration.GetSection(MetricsOptions.SectionName))
-    .Validate(options => options.CollectionIntervalSeconds is >= 2 and <= 300,
-        "O intervalo de recolha deve estar entre 2 e 300 segundos.")
+    .Validate(options => options.CollectionIntervalSeconds is >= 2 and <= 300
+            && !string.IsNullOrWhiteSpace(options.ProcPath)
+            && !string.IsNullOrWhiteSpace(options.SysPath),
+        "A configuração da recolha de métricas é inválida.")
     .ValidateOnStart();
 
 builder.Services

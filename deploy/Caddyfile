@@ -1,0 +1,18 @@
+http://:{$HOMESCOPE_HTTP_PORT:8080} {
+    bind {$HOMESCOPE_BIND_ADDRESS:0.0.0.0}
+    encode zstd gzip
+
+    handle /api/* {
+        reverse_proxy 127.0.0.1:5080
+    }
+
+    handle /healthz {
+        respond "healthy" 200
+    }
+
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}

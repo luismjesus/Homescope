@@ -11,6 +11,7 @@ dist/
 *.log
 backend/**/appsettings.Local.json
 backend/**/data/
+deploy/.env
 .DS_Store
 Thumbs.db
 tmp/

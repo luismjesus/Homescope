@@ -3,7 +3,7 @@ using HomeScope.Api.Models;
 
 namespace HomeScope.Api.Services;
 
-internal sealed class LinuxMetricsReader
+internal sealed class LinuxMetricsReader(string procRoot = "/proc", string sysRoot = "/sys")
 {
     private CpuSample? _previousCpuSample;
 
@@ -11,7 +11,7 @@ internal sealed class LinuxMetricsReader
     {
         try
         {
-            var line = File.ReadLines("/proc/stat").FirstOrDefault();
+            var line = File.ReadLines(Path.Combine(procRoot, "stat")).FirstOrDefault();
             if (line is null || !line.StartsWith("cpu ", StringComparison.Ordinal))
             {
                 return null;
@@ -53,7 +53,7 @@ internal sealed class LinuxMetricsReader
     {
         try
         {
-            var values = File.ReadLines("/proc/meminfo")
+            var values = File.ReadLines(Path.Combine(procRoot, "meminfo"))
                 .Select(ParseMemoryLine)
                 .Where(item => item is not null)
                 .ToDictionary(item => item!.Value.Key, item => item!.Value.Value, StringComparer.Ordinal);
@@ -96,6 +96,43 @@ internal sealed class LinuxMetricsReader
             : new TemperatureMetrics(Math.Round(selected.Celsius, 1), selected.Sensor);
     }
 
+    public long? ReadUptimeSeconds()
+    {
+        try
+        {
+            var value = File.ReadAllText(Path.Combine(procRoot, "uptime"))
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .FirstOrDefault();
+            return double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+                ? Math.Max(0, (long)seconds)
+                : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    public int? ReadLogicalProcessorCount()
+    {
+        try
+        {
+            var count = File.ReadLines(Path.Combine(procRoot, "cpuinfo"))
+                .Count(line => line.StartsWith("processor", StringComparison.Ordinal));
+            return count > 0 ? count : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    public string? ReadHostName()
+    {
+        var value = ReadText(Path.Combine(procRoot, "sys", "kernel", "hostname"));
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
     private static KeyValuePair<string, long>? ParseMemoryLine(string line)
     {
         var separator = line.IndexOf(':');
@@ -109,9 +146,9 @@ internal sealed class LinuxMetricsReader
         return new KeyValuePair<string, long>(name, long.Parse(value, CultureInfo.InvariantCulture) * 1024);
     }
 
-    private static void ReadThermalZones(ICollection<TemperatureCandidate> candidates)
+    private void ReadThermalZones(ICollection<TemperatureCandidate> candidates)
     {
-        const string thermalRoot = "/sys/class/thermal";
+        var thermalRoot = Path.Combine(sysRoot, "class", "thermal");
         if (!Directory.Exists(thermalRoot)) return;
 
         try
@@ -128,9 +165,9 @@ internal sealed class LinuxMetricsReader
         }
     }
 
-    private static void ReadHardwareMonitors(ICollection<TemperatureCandidate> candidates)
+    private void ReadHardwareMonitors(ICollection<TemperatureCandidate> candidates)
     {
-        const string hwmonRoot = "/sys/class/hwmon";
+        var hwmonRoot = Path.Combine(sysRoot, "class", "hwmon");
         if (!Directory.Exists(hwmonRoot)) return;
 
         try

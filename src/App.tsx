@@ -65,6 +65,7 @@ type Device = {
 
 type Service = {
   id?: string
+  type: ServiceStatusSnapshot['type']
   name: string
   detail: string
   status: ServiceStatus
@@ -161,6 +162,7 @@ const demoDevices: Device[] = [
 
 const demoServices: Service[] = [
   {
+    type: 'http',
     name: 'HomeScope API',
     detail: 'api.homescope.local',
     status: 'operational',
@@ -169,6 +171,16 @@ const demoServices: Service[] = [
     icon: Activity,
   },
   {
+    type: 'systemd',
+    name: 'OpenSSH Server',
+    detail: 'systemd · active/running',
+    status: 'operational',
+    latency: '—',
+    uptime: '99,99%',
+    icon: Server,
+  },
+  {
+    type: 'docker',
     name: 'PostgreSQL',
     detail: 'Container · porta 5432',
     status: 'operational',
@@ -177,6 +189,7 @@ const demoServices: Service[] = [
     icon: Database,
   },
   {
+    type: 'docker',
     name: 'Plex Media',
     detail: 'Container · porta 32400',
     status: 'operational',
@@ -185,8 +198,9 @@ const demoServices: Service[] = [
     icon: Tv,
   },
   {
+    type: 'tcp',
     name: 'Minecraft',
-    detail: 'Container parado',
+    detail: 'TCP · porta 25565',
     status: 'offline',
     latency: '—',
     uptime: 'Manual',
@@ -565,6 +579,7 @@ function toServiceViewModel(service: ServiceStatusSnapshot, now: Date): Service 
 
   return {
     id: service.id,
+    type: service.type,
     name: service.name,
     detail: service.detail,
     status: service.status,
@@ -802,6 +817,29 @@ function ServicesView({
   const offline = items.filter(service => service.status === 'offline').length
   const filteredItems = useMemo(() => items.filter(service =>
     `${service.name} ${service.detail} ${service.status}`.toLowerCase().includes(query.toLowerCase())), [items, query])
+  const groupedItems = useMemo(() => [
+    {
+      id: 'system',
+      title: 'Serviços do sistema',
+      description: 'Unidades e processos essenciais do servidor',
+      icon: Server,
+      items: filteredItems.filter(service => service.type === 'systemd'),
+    },
+    {
+      id: 'applications',
+      title: 'Aplicações e containers',
+      description: 'Aplicações web, APIs e workloads Docker',
+      icon: Boxes,
+      items: filteredItems.filter(service => service.type === 'http' || service.type === 'docker'),
+    },
+    {
+      id: 'other',
+      title: 'Outros serviços',
+      description: 'Portas TCP e serviços sem uma categoria específica',
+      icon: Network,
+      items: filteredItems.filter(service => service.type === 'tcp'),
+    },
+  ].filter(group => group.items.length > 0), [filteredItems])
 
   const startRename = (service: Service) => {
     setEditing(service)
@@ -837,7 +875,25 @@ function ServicesView({
         <span>{items.length} serviços detetados</span>
         <label className="search-field"><Search size={17} /><span className="sr-only">Pesquisar serviços</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar serviço…" /></label>
       </div>
-      <ServiceCards items={filteredItems} onRename={startRename} emptyMessage={connection === 'connecting' ? 'A API está a fazer a primeira verificação.' : connection === 'offline' ? 'Não foi possível obter os serviços. Reinicia a HomeScope API.' : query ? 'Nenhum serviço corresponde à pesquisa.' : 'Ainda não foi encontrado nenhum serviço observável.'} />
+      {groupedItems.length > 0 ? (
+        <div className="service-groups">
+          {groupedItems.map((group) => {
+            const GroupIcon = group.icon
+            return (
+              <section className="service-group" key={group.id} aria-labelledby={`service-group-${group.id}`}>
+                <header className="service-group__header">
+                  <span className="service-group__icon"><GroupIcon size={17} /></span>
+                  <div><h2 id={`service-group-${group.id}`}>{group.title}</h2><p>{group.description}</p></div>
+                  <strong>{group.items.length}</strong>
+                </header>
+                <ServiceCards items={group.items} onRename={startRename} />
+              </section>
+            )
+          })}
+        </div>
+      ) : (
+        <ServiceCards items={[]} emptyMessage={connection === 'connecting' ? 'A API está a fazer a primeira verificação.' : connection === 'offline' ? 'Não foi possível obter os serviços. Reinicia a HomeScope API.' : query ? 'Nenhum serviço corresponde à pesquisa.' : 'Ainda não foi encontrado nenhum serviço observável.'} />
+      )}
       {editing && (
         <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setEditing(null)}>
           <form className="rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-service-title" onSubmit={submitRename}>

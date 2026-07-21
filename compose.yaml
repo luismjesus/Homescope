@@ -1,0 +1,95 @@
+name: homescope
+
+services:
+  database:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${HOMESCOPE_DB_NAME:-homescope}
+      POSTGRES_USER: ${HOMESCOPE_DB_USER:-homescope}
+      POSTGRES_PASSWORD: ${HOMESCOPE_DB_PASSWORD:?Define HOMESCOPE_DB_PASSWORD no ficheiro deploy/.env}
+    volumes:
+      - homescope_postgres:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${HOMESCOPE_DB_PORT:-55432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/HomeScope.Api/Dockerfile
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://127.0.0.1:5080
+      HomeScope__Metrics__ProcPath: /host/proc
+      HomeScope__Metrics__SysPath: /host/sys
+      HomeScope__Metrics__HostRootPath: /host/root
+      HomeScope__Metrics__ExposeHostName: ${HOMESCOPE_EXPOSE_HOSTNAME:-false}
+      HomeScope__History__DatabaseEnabled: "true"
+      HomeScope__Services__AutoDiscovery__IncludeDocker: "false"
+      HomeScope__Services__AutoDiscovery__IncludeSystemd: "false"
+      ConnectionStrings__HomeScope: Host=127.0.0.1;Port=${HOMESCOPE_DB_PORT:-55432};Database=${HOMESCOPE_DB_NAME:-homescope};Username=${HOMESCOPE_DB_USER:-homescope};Password=${HOMESCOPE_DB_PASSWORD:?Define HOMESCOPE_DB_PASSWORD no ficheiro deploy/.env}
+    volumes:
+      - type: bind
+        source: /proc
+        target: /host/proc
+        read_only: true
+      - type: bind
+        source: /sys
+        target: /host/sys
+        read_only: true
+      - type: bind
+        source: /var/lib/homescope-host
+        target: /host/root
+        read_only: true
+      - homescope_data:/app/data
+    tmpfs:
+      - /tmp
+    depends_on:
+      database:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:5080/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+      args:
+        VITE_HOMESCOPE_MODE: live
+        VITE_API_BASE_URL: /api/v1
+        VITE_METRICS_REFRESH_MS: 5000
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOMESCOPE_HTTP_PORT: ${HOMESCOPE_HTTP_PORT:-8080}
+      HOMESCOPE_BIND_ADDRESS: ${HOMESCOPE_BIND_ADDRESS:-0.0.0.0}
+    tmpfs:
+      - /config
+      - /data
+      - /tmp
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  homescope_data:
+  homescope_postgres:

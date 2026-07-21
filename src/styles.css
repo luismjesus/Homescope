@@ -1288,6 +1288,60 @@ input:focus-visible {
   font-size: 10px;
 }
 
+.service-groups {
+  display: grid;
+  gap: 28px;
+}
+
+.service-group {
+  min-width: 0;
+}
+
+.service-group__header {
+  display: grid;
+  margin-bottom: 12px;
+  align-items: center;
+  gap: 11px;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.service-group__icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  color: var(--mint);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(110, 231, 183, 0.04);
+}
+
+.service-group__header h2,
+.service-group__header p {
+  margin: 0;
+}
+
+.service-group__header h2 {
+  font-size: 12px;
+}
+
+.service-group__header p {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 9px;
+}
+
+.service-group__header > strong {
+  min-width: 26px;
+  padding: 5px 8px;
+  color: var(--muted-light);
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+  font-size: 9px;
+}
+
 .dialog-backdrop {
   position: fixed;
   z-index: 100;

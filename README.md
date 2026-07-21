@@ -4,7 +4,7 @@
 
 O **HomeScope** é um painel self-hosted para acompanhar o estado de um servidor doméstico, os serviços que nele correm e os dispositivos presentes na rede local.
 
-O projeto inclui um modo de demonstração seguro e integrações reais com o servidor. Em modo `live`, as métricas, os dispositivos da rede e o estado dos serviços locais ou remotos são recolhidos pela API; o histórico continua identificado como demonstração até ser implementado com PostgreSQL.
+O projeto inclui um modo de demonstração seguro e integrações reais com o servidor. Em modo `live`, as métricas, os dispositivos, os serviços e o histórico são recolhidos pela API. O histórico funciona em memória sem configuração e pode ser persistido em PostgreSQL.
 
 ## Estado atual
 
@@ -22,9 +22,10 @@ O projeto inclui um modo de demonstração seguro e integrações reais com o se
 - [x] Descoberta automática de serviços no servidor e na rede, com renomeação na aplicação
 - [x] Deteção de dispositivos na rede local com IP, MAC, mDNS/Bonjour, estado e última deteção
 - [x] Renomeação persistente de dispositivos diretamente na aplicação
+- [x] Serviços agrupados por sistema, aplicações e outros
+- [x] Deployment para Ubuntu com Docker Compose, PostgreSQL e Caddy
 - [ ] Atualizações em tempo real com SignalR
 - [ ] Autenticação e notificações
-- [ ] Deployment com Docker Compose
 
 ## Tecnologias
 
@@ -83,7 +84,7 @@ A API descobre serviços automaticamente, verifica alvos adicionais em backgroun
 
 As verificações usam timeouts, não executam comandos através de uma shell e mantêm em memória o momento da última alteração e há quanto tempo o serviço está disponível. A pesquisa LAN percorre apenas sub-redes IPv4 privadas diretamente ligadas, limita redes grandes ao segmento `/24` da máquina e testa uma lista configurável de portas comuns em vez de fazer um varrimento total. A presença dos dispositivos é verificada a cada 5 segundos; a pesquisa mais pesada de portas é feita a cada 60 segundos.
 
-Os serviços podem ser pesquisados e renomeados diretamente no dashboard. Os nomes personalizados são guardados em `data/service-aliases.json`, um ficheiro local ignorado pelo Git. Mudanças de estado geram eventos de falha, aviso e recuperação.
+Os serviços podem ser pesquisados, renomeados e consultados em grupos de sistema, aplicações/containers e outros serviços. Os nomes personalizados são guardados em `data/service-aliases.json`, um ficheiro local ignorado pelo Git. Mudanças de estado geram eventos de falha, aviso e recuperação.
 
 ### Dispositivos da rede
 
@@ -103,6 +104,40 @@ Os dispositivos podem ser renomeados diretamente no dashboard. O identificador u
 O endpoint `GET /api/v1/history` reúne eventos reais de dispositivos e serviços. Sem configuração adicional, mantém os 500 eventos mais recentes em memória e a aplicação funciona normalmente. Quando PostgreSQL é ativado, a API cria automaticamente a tabela e o índice necessários, conserva os eventos durante 30 dias e recupera-os depois de reiniciar.
 
 Se a base de dados ficar indisponível, a monitorização não para: os eventos continuam em memória e a ligação é tentada novamente em background.
+
+## Instalar com Docker Compose no Ubuntu
+
+Esta é a forma recomendada de instalar uma instância privada num servidor Ubuntu. Requer Docker Engine e o plugin Docker Compose.
+
+```bash
+cp deploy/.env.example deploy/.env
+nano deploy/.env
+```
+
+Substitui obrigatoriamente `HOMESCOPE_DB_PASSWORD` por uma password aleatória. Podes gerar uma com:
+
+```bash
+openssl rand -base64 32
+```
+
+Depois constrói e inicia a instalação:
+
+```bash
+docker compose --env-file deploy/.env up -d --build
+```
+
+O dashboard fica disponível em `http://IP-DO-SERVIDOR:8080`, ou na porta definida em `HOMESCOPE_HTTP_PORT`. Para consultar o estado:
+
+```bash
+docker compose --env-file deploy/.env ps
+docker compose --env-file deploy/.env logs -f api
+```
+
+O Compose foi desenhado especificamente para Docker Engine em Linux. A API usa a rede e o namespace de processos do host para descobrir a LAN e recebe `/proc` e `/sys` em modo somente de leitura. Para medir o disco sem expor os ficheiros pessoais ao container, o Compose cria a pasta vazia `/var/lib/homescope-host` no disco do servidor e monta apenas essa pasta. Assim, CPU, RAM, uptime, temperatura e capacidade do disco representam o servidor Ubuntu, não o container.
+
+PostgreSQL só fica acessível através de `127.0.0.1` no servidor. O histórico e os nomes personalizados sobrevivem a reinícios através de volumes Docker. `docker compose down` remove os containers sem apagar esses volumes; não uses `down -v` se quiseres conservar os dados.
+
+Por segurança, a integração direta com o socket Docker e o controlo de unidades systemd ficam desativados na instalação containerizada. As aplicações expostas continuam a ser descobertas pelas portas HTTP/TCP. Para acesso completo a Docker e systemd, mantém a API instalada diretamente no host até existir um agente dedicado com permissões limitadas.
 
 ## Executar localmente
 
@@ -238,6 +273,8 @@ homescope/
 │       ├── Models/   # Contratos públicos da API
 │       ├── Options/  # Configuração por ambiente
 │       └── Services/ # Recolha e cache das métricas
+├── deploy/           # Caddy, imagem web e exemplo de ambiente Docker
+├── compose.yaml      # Instalação completa para Ubuntu
 ├── index.html
 ├── package.json
 ├── pnpm-lock.yaml
@@ -248,7 +285,7 @@ homescope/
 
 A instância doméstica não deve ser exposta diretamente à Internet. A demonstração pública utiliza dados sintéticos, enquanto a instalação real deve ficar limitada à rede local ou a uma VPN privada. O modo real nunca é ativado automaticamente e o hostname da máquina está oculto por predefinição. IPs, MACs e hostnames descobertos existem apenas na instância em execução ou na base de dados privada configurada pelo utilizador e não entram em commits.
 
-Autenticação e reverse proxy ainda não fazem parte deste módulo. Até serem implementados, mantém a API ligada apenas a `127.0.0.1` e não abras a porta `5080` no router ou firewall.
+O Caddy funciona como reverse proxy, mas a autenticação ainda não está implementada. Não abras a porta do dashboard no router nem exponhas a instância diretamente à Internet. Limita-a à rede doméstica ou configura `HOMESCOPE_BIND_ADDRESS` com o IP privado da VPN Tailscale/WireGuard. A API continua ligada apenas a `127.0.0.1`.
 
 ## Autor
 

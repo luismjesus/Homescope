@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+.tmp
+dist
+node_modules
+.pnpm-store
+backend/**/bin
+backend/**/obj
+backend/**/data
+backend/**/appsettings.Local.json
+*.log

@@ -8,6 +8,12 @@ public sealed class MetricsOptions
 
     public string[] DiskPaths { get; init; } = [];
 
+    public string ProcPath { get; init; } = "/proc";
+
+    public string SysPath { get; init; } = "/sys";
+
+    public string HostRootPath { get; init; } = string.Empty;
+
     public bool ExposeHostName { get; init; }
 
     public bool IncludeNetwork { get; init; } = true;
