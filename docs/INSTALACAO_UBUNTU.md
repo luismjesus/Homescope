@@ -1,0 +1,257 @@
+# Instalar o HomeScope num servidor Ubuntu
+
+Este guia transfere o projeto através do GitHub e inicia a instalação completa com Docker Compose. No servidor só é necessário instalar Git e Docker; Node.js, pnpm, .NET, PostgreSQL e Caddy ficam dentro dos containers.
+
+## 1. Publicar o código mais recente
+
+No computador de desenvolvimento, confirma que todas as alterações foram adicionadas a um commit e faz `Push origin` através do GitHub Desktop.
+
+Repositório:
+
+```text
+https://github.com/luismjesus/Homescope
+```
+
+O ficheiro privado `deploy/.env` está ignorado pelo Git e não deve ser publicado.
+
+## 2. Preparar o Ubuntu
+
+```bash
+sudo apt update
+sudo apt upgrade -y
+sudo apt install -y git ca-certificates curl
+```
+
+## 3. Instalar Docker Engine e Docker Compose
+
+Os comandos seguintes usam o repositório oficial do Docker para Ubuntu.
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+  -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+```
+
+```bash
+sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+EOF
+```
+
+```bash
+sudo apt update
+sudo apt install -y \
+  docker-ce \
+  docker-ce-cli \
+  containerd.io \
+  docker-buildx-plugin \
+  docker-compose-plugin
+```
+
+Confirma a instalação:
+
+```bash
+sudo systemctl status docker
+sudo docker run hello-world
+docker compose version
+```
+
+Para executar Docker sem `sudo`:
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Termina a sessão e volta a entrar no Ubuntu. O grupo `docker` concede permissões administrativas sobre a máquina.
+
+```bash
+docker ps
+```
+
+## 4. Transferir o HomeScope
+
+```bash
+cd ~
+git clone https://github.com/luismjesus/Homescope.git
+cd Homescope
+```
+
+Confirma que recebeste os ficheiros de deployment:
+
+```bash
+ls compose.yaml
+ls deploy
+```
+
+## 5. Criar a configuração privada
+
+```bash
+cp deploy/.env.example deploy/.env
+```
+
+Gera uma password segura para PostgreSQL:
+
+```bash
+openssl rand -hex 32
+```
+
+Abre a configuração:
+
+```bash
+nano deploy/.env
+```
+
+Substitui `HOMESCOPE_DB_PASSWORD` pela password gerada. O resultado deve ser semelhante a:
+
+```dotenv
+HOMESCOPE_HTTP_PORT=8080
+HOMESCOPE_BIND_ADDRESS=0.0.0.0
+
+HOMESCOPE_DB_PORT=55432
+HOMESCOPE_DB_NAME=homescope
+HOMESCOPE_DB_USER=homescope
+HOMESCOPE_DB_PASSWORD=COLOCAR_A_PASSWORD_GERADA
+
+HOMESCOPE_EXPOSE_HOSTNAME=false
+```
+
+No Nano, guarda com `Ctrl+O`, confirma com `Enter` e sai com `Ctrl+X`.
+
+Define a password correta antes do primeiro arranque. PostgreSQL conserva a password inicial no volume de dados.
+
+## 6. Validar e iniciar
+
+Valida primeiro a configuração:
+
+```bash
+docker compose --env-file deploy/.env config
+```
+
+Constrói e inicia todos os containers:
+
+```bash
+docker compose --env-file deploy/.env up -d --build
+```
+
+O primeiro build pode demorar alguns minutos. Consulta o estado:
+
+```bash
+docker compose --env-file deploy/.env ps
+```
+
+Devem aparecer os serviços `database`, `api` e `web` com estado saudável.
+
+## 7. Abrir o dashboard
+
+Descobre o IP do Ubuntu:
+
+```bash
+hostname -I
+```
+
+Se o IP for `192.168.1.66`, abre noutro equipamento da rede:
+
+```text
+http://192.168.1.66:8080
+```
+
+Testes locais no servidor:
+
+```bash
+curl http://127.0.0.1:8080/healthz
+curl http://127.0.0.1:5080/health
+```
+
+## 8. Configurar a firewall, se necessário
+
+Verifica se UFW está ativo:
+
+```bash
+sudo ufw status
+```
+
+Se estiver ativo, permite o dashboard apenas para a rede doméstica. Substitui `192.168.1.0/24` pela sub-rede correta:
+
+```bash
+sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
+```
+
+Não abras no router as portas `8080`, `5080` ou `55432`. A instância deve ficar limitada à rede doméstica ou a uma VPN privada.
+
+## 9. Consultar estado e erros
+
+```bash
+docker compose --env-file deploy/.env ps
+```
+
+```bash
+docker compose --env-file deploy/.env logs --tail=100 api
+docker compose --env-file deploy/.env logs --tail=100 database
+docker compose --env-file deploy/.env logs --tail=100 web
+```
+
+Todos os logs em tempo real:
+
+```bash
+docker compose --env-file deploy/.env logs -f
+```
+
+## 10. Parar e voltar a iniciar
+
+Parar sem apagar os dados:
+
+```bash
+docker compose --env-file deploy/.env down
+```
+
+Voltar a iniciar:
+
+```bash
+docker compose --env-file deploy/.env up -d
+```
+
+Não uses `docker compose down -v`: a opção `-v` apaga a base de dados, o histórico e os nomes personalizados.
+
+## 11. Atualizar o HomeScope
+
+Depois de publicares novos commits:
+
+```bash
+cd ~/Homescope
+git pull origin main
+docker compose --env-file deploy/.env up -d --build
+docker compose --env-file deploy/.env ps
+```
+
+## 12. Verificação final
+
+Confirma no dashboard:
+
+- CPU, RAM, disco e uptime do Ubuntu;
+- temperatura, se o sensor estiver disponível;
+- dispositivos e nomes mDNS/Bonjour;
+- serviços agrupados por categoria;
+- histórico com PostgreSQL ativo;
+- renomeação persistente de serviços e dispositivos;
+- entradas, saídas, falhas e recuperações.
+
+Se a instalação falhar, recolhe:
+
+```bash
+docker compose --env-file deploy/.env ps
+docker compose --env-file deploy/.env logs --tail=100
+```
+
+Partilha o resultado sem incluir passwords ou o conteúdo de `deploy/.env`.
+
+## Documentação oficial
+
+- [Instalar Docker Engine no Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
+- [Passos pós-instalação do Docker no Linux](https://docs.docker.com/engine/install/linux-postinstall/)
+- [Instalar o plugin Docker Compose](https://docs.docker.com/compose/install/linux/)

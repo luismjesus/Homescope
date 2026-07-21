@@ -109,6 +109,8 @@ Se a base de dados ficar indisponível, a monitorização não para: os eventos 
 
 Esta é a forma recomendada de instalar uma instância privada num servidor Ubuntu. Requer Docker Engine e o plugin Docker Compose.
 
+Para a instalação completa, segue o [guia passo a passo para Ubuntu](docs/INSTALACAO_UBUNTU.md). Este ficheiro faz parte do repositório e é transferido automaticamente com `git clone`.
+
 ```bash
 cp deploy/.env.example deploy/.env
 nano deploy/.env
