@@ -11,7 +11,9 @@ public sealed class SystemMetricsCollector(
     ILogger<SystemMetricsCollector> logger) : ISystemMetricsCollector, IDisposable
 {
     private readonly LinuxMetricsReader _linux = new(options.Value.ProcPath, options.Value.SysPath);
-    private readonly WindowsMetricsReader _windows = new();
+    private readonly IWindowsMetricsReader? _windows = OperatingSystem.IsWindows()
+        ? WindowsMetricsReaderFactory.Create()
+        : null;
     private NetworkCounters? _previousNetworkCounters;
 
     public async Task<SystemMetricsSnapshot> CollectAsync(CancellationToken cancellationToken)
@@ -30,7 +32,7 @@ public sealed class SystemMetricsCollector(
         var temperature = OperatingSystem.IsLinux()
             ? _linux.ReadTemperature()
             : OperatingSystem.IsWindows()
-                ? _windows.ReadTemperature()
+                ? _windows!.ReadTemperature()
                 : new TemperatureMetrics(null, null);
 
         return new SystemMetricsSnapshot(
@@ -54,7 +56,7 @@ public sealed class SystemMetricsCollector(
 
         if (OperatingSystem.IsWindows())
         {
-            return _windows.ReadCpuUsage();
+            return _windows!.ReadCpuUsage();
         }
 
         return null;
@@ -69,7 +71,7 @@ public sealed class SystemMetricsCollector(
 
         if (OperatingSystem.IsWindows())
         {
-            return _windows.ReadMemory();
+            return _windows!.ReadMemory();
         }
 
         return new MemoryMetrics(null, null, null, null);
@@ -228,7 +230,7 @@ public sealed class SystemMetricsCollector(
 
     public void Dispose()
     {
-        _windows.Dispose();
+        _windows?.Dispose();
         GC.SuppressFinalize(this);
     }
 

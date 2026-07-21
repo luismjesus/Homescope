@@ -1,10 +1,25 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using HomeScope.Api.Models;
 using LibreHardwareMonitor.Hardware;
 
 namespace HomeScope.Api.Services;
 
-internal sealed class WindowsMetricsReader : IDisposable
+internal interface IWindowsMetricsReader : IDisposable
+{
+    double? ReadCpuUsage();
+    MemoryMetrics ReadMemory();
+    TemperatureMetrics ReadTemperature();
+}
+
+internal static class WindowsMetricsReaderFactory
+{
+    // Mantém o carregamento da biblioteca de hardware do Windows fora do caminho Linux.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static IWindowsMetricsReader Create() => new WindowsMetricsReader();
+}
+
+internal sealed class WindowsMetricsReader : IWindowsMetricsReader
 {
     private CpuSample? _previousCpuSample;
     private readonly Computer _computer = new()

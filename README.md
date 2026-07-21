@@ -23,7 +23,7 @@ O projeto inclui um modo de demonstração seguro e integrações reais com o se
 - [x] Deteção de dispositivos na rede local com IP, MAC, mDNS/Bonjour, estado e última deteção
 - [x] Renomeação persistente de dispositivos diretamente na aplicação
 - [x] Serviços agrupados por sistema, aplicações e outros
-- [x] Deployment para Ubuntu com Docker Compose, PostgreSQL e Caddy
+- [x] Deployment para Debian e Ubuntu com Docker Compose, PostgreSQL e Caddy
 - [ ] Atualizações em tempo real com SignalR
 - [ ] Autenticação e notificações
 
@@ -51,7 +51,7 @@ flowchart LR
     API --> DB[(PostgreSQL)]
     API --> SignalR["SignalR"]
     Collector["Linux & Network Collector"] --> API
-    Collector --> Server["Servidor Ubuntu"]
+    Collector --> Server["Servidor Debian/Ubuntu"]
     Collector --> Network["Rede doméstica"]
 ```
 
@@ -79,7 +79,7 @@ A API descobre serviços automaticamente, verifica alvos adicionais em backgroun
 - aplicações HTTP, incluindo o título apresentado pela aplicação e a latência;
 - aplicações e portas comuns noutros computadores da mesma rede local;
 - todos os containers Docker, incluindo containers parados e health checks;
-- unidades `systemd` no Ubuntu, incluindo estados ativos, parados ou em falha;
+- unidades `systemd` em Linux, incluindo estados ativos, parados ou em falha;
 - alvos manuais HTTP, TCP, `systemd` e Docker para health checks específicos.
 
 As verificações usam timeouts, não executam comandos através de uma shell e mantêm em memória o momento da última alteração e há quanto tempo o serviço está disponível. A pesquisa LAN percorre apenas sub-redes IPv4 privadas diretamente ligadas, limita redes grandes ao segmento `/24` da máquina e testa uma lista configurável de portas comuns em vez de fazer um varrimento total. A presença dos dispositivos é verificada a cada 5 segundos; a pesquisa mais pesada de portas é feita a cada 60 segundos.
@@ -105,7 +105,7 @@ O endpoint `GET /api/v1/history` reúne eventos reais de dispositivos e serviço
 
 Se a base de dados ficar indisponível, a monitorização não para: os eventos continuam em memória e a ligação é tentada novamente em background.
 
-## Instalar com Docker Compose no Ubuntu
+## Instalar com Docker Compose no Debian ou Ubuntu
 
 Esta é a forma recomendada de instalar uma instância privada num servidor Debian ou Ubuntu. Requer Docker Engine e o plugin Docker Compose.
 
@@ -199,7 +199,7 @@ HomeScope__Metrics__ExposeHostName=false
 HomeScope__Cors__AllowedOrigins__0=http://127.0.0.1:4173
 ```
 
-Para monitorizar vários volumes, adiciona `DiskPaths__1`, `DiskPaths__2`, etc. No Ubuntu, o caminho predefinido é `/`; no Windows é usada a unidade onde a API está instalada.
+Para monitorizar vários volumes, adiciona `DiskPaths__1`, `DiskPaths__2`, etc. No Linux, o caminho predefinido é `/`; no Windows é usada a unidade onde a API está instalada.
 
 ### Ativar a persistência PostgreSQL
 
@@ -228,7 +228,7 @@ A descoberta automática e a monitorização da própria HomeScope API funcionam
 Copy-Item backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
 ```
 
-No Ubuntu:
+No Debian ou Ubuntu:
 
 ```bash
 cp backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
@@ -276,7 +276,7 @@ homescope/
 │       ├── Options/  # Configuração por ambiente
 │       └── Services/ # Recolha e cache das métricas
 ├── deploy/           # Caddy, imagem web e exemplo de ambiente Docker
-├── compose.yaml      # Instalação completa para Ubuntu
+├── compose.yaml      # Instalação completa para Debian/Ubuntu
 ├── index.html
 ├── package.json
 ├── pnpm-lock.yaml

@@ -178,7 +178,7 @@ O primeiro build pode demorar alguns minutos. Consulta o estado:
 docker compose --env-file deploy/.env ps
 ```
 
-Devem aparecer os serviços `database`, `api` e `web` com estado saudável.
+Os serviços `database` e `api` devem aparecer como `healthy`; o serviço `web` deve aparecer como iniciado (`Up`).
 
 ## 7. Abrir o dashboard
 
@@ -260,6 +260,49 @@ cd ~/Homescope
 git pull origin main
 docker compose --env-file deploy/.env up -d --build
 docker compose --env-file deploy/.env ps
+```
+
+### Retomar uma instalação que parou com a API `unhealthy`
+
+Se uma versão anterior falhou durante o primeiro arranque com um erro relacionado com `LibreHardwareMonitorLib`, não apagues o ficheiro `deploy/.env` nem os volumes. Depois de a correção estar publicada no GitHub, executa no servidor:
+
+```bash
+cd ~/Homescope
+git pull origin main
+```
+
+Confirma que recebeste a versão mais recente:
+
+```bash
+git status
+git log -1 --oneline
+```
+
+Para os containers atuais sem apagar os dados:
+
+```bash
+docker compose --env-file deploy/.env down
+```
+
+Reconstrói a API sem reutilizar a imagem antiga e volta a iniciar o conjunto:
+
+```bash
+docker compose --env-file deploy/.env build --no-cache api
+docker compose --env-file deploy/.env up -d
+```
+
+Espera alguns segundos e verifica o estado:
+
+```bash
+docker compose --env-file deploy/.env ps
+curl http://127.0.0.1:5080/health
+curl http://127.0.0.1:8080/healthz
+```
+
+Os serviços `database` e `api` devem aparecer como `healthy`, e o serviço `web` como iniciado (`Up`). Se a API continuar `unhealthy`, recolhe o início da exceção sem partilhar o conteúdo do `.env`:
+
+```bash
+docker compose --env-file deploy/.env logs --tail=300 api
 ```
 
 ## 12. Verificação final
