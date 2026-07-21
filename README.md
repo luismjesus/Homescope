@@ -20,7 +20,7 @@ O projeto inclui um modo de demonstração seguro e integrações reais com o se
 - [x] Recolha de CPU, memória, disco, temperatura, uptime e tráfego de rede
 - [x] Monitorização configurável por HTTP, TCP, systemd e Docker
 - [x] Descoberta automática de serviços no servidor e na rede, com renomeação na aplicação
-- [x] Deteção de dispositivos na rede local com IP, MAC, mDNS/Bonjour, estado e última deteção
+- [x] Deteção de dispositivos na rede local com IP, MAC, DNS, mDNS/Bonjour, UPnP/SSDP, NetBIOS, estado e última deteção
 - [x] Renomeação persistente de dispositivos diretamente na aplicação
 - [x] Serviços agrupados por sistema, aplicações e outros
 - [x] Deployment para Debian e Ubuntu com Docker Compose, PostgreSQL e Caddy
@@ -88,12 +88,14 @@ Os serviços podem ser pesquisados, renomeados e consultados em grupos de sistem
 
 ### Dispositivos da rede
 
-A mesma pesquisa expõe os equipamentos em `GET /api/v1/network/devices`. A API combina respostas de rede com a tabela ARP/neighbour do sistema para apresentar:
+A mesma pesquisa expõe os equipamentos em `GET /api/v1/network/devices`. A API combina respostas de rede com a tabela ARP/neighbour do sistema e várias fontes locais de nomes para apresentar:
 
 - estado online ou offline;
 - endereço IP e MAC, quando disponibilizado pelo sistema operativo;
 - nome anunciado por mDNS/Bonjour ou DNS, quando resolvido;
 - primeira e última deteção durante a execução atual.
+
+Os nomes são procurados localmente por mDNS/Bonjour, descrições UPnP/SSDP, DNS inverso e NetBIOS. UPnP/SSDP é especialmente útil para routers, extensores, televisões e dispositivos multimédia; NetBIOS melhora a identificação de computadores e equipamentos mais antigos. As descrições UPnP só são transferidas do mesmo IP privado que respondeu à descoberta, têm tamanho limitado e XML externo desativado. Nenhum IP, MAC ou nome é enviado para serviços externos.
 
 Quando um equipamento deixa de responder, passa a offline na primeira pesquisa em que está ausente e é criado um evento no histórico. Continua visível na lista durante 30 minutos para que seja possível consultar a última deteção; este período não atrasa a mudança para offline. Entradas e regressos também geram eventos.
 
@@ -234,7 +236,7 @@ No Debian ou Ubuntu:
 cp backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
 ```
 
-Edita `appsettings.Local.json`, ativa os alvos pretendidos e ajusta os nomes, endereços, portas ou exclusões. `NetworkScanIntervalSeconds` controla a presença dos dispositivos, `NetworkServiceScanIntervalSeconds` controla a pesquisa de serviços, `MdnsQueryIntervalSeconds` controla as consultas Bonjour e `NetworkPorts` define as portas testadas. Este ficheiro está ignorado pelo Git e pode conter a configuração específica de cada casa.
+Edita `appsettings.Local.json`, ativa os alvos pretendidos e ajusta os nomes, endereços, portas ou exclusões. `NetworkScanIntervalSeconds` controla a presença dos dispositivos, `NetworkServiceScanIntervalSeconds` controla a pesquisa de serviços, `MdnsQueryIntervalSeconds` controla as consultas Bonjour, `SsdpQueryIntervalSeconds` controla a pesquisa UPnP e `NetworkPorts` define as portas testadas. `IncludeMdns`, `IncludeSsdp` e `IncludeNetBios` permitem desligar individualmente cada fonte. Este ficheiro está ignorado pelo Git e pode conter a configuração específica de cada casa.
 
 Para uma aplicação noutro portátil aparecer automaticamente, ela tem de escutar no IP da rede ou em `0.0.0.0`, a porta tem de constar de `NetworkPorts` e a firewall desse portátil tem de aceitar ligações da rede privada. Uma aplicação ligada apenas a `127.0.0.1` nunca fica acessível a outras máquinas.
 
@@ -258,6 +260,14 @@ npm run build
 npm run preview
 ```
 
+## Testes
+
+Os parsers de descoberta UPnP/SSDP e NetBIOS têm testes automatizados, incluindo validações para rejeitar descrições apontadas para outro IP:
+
+```bash
+dotnet test HomeScope.sln
+```
+
 ## Estrutura
 
 ```text
@@ -271,6 +281,7 @@ homescope/
 │   ├── main.tsx      # Entrada da aplicação
 │   └── styles.css    # Design system e layout responsivo
 ├── backend/
+│   ├── HomeScope.Api.Tests/ # Testes da descoberta e da API
 │   └── HomeScope.Api/
 │       ├── Models/   # Contratos públicos da API
 │       ├── Options/  # Configuração por ambiente

@@ -29,6 +29,8 @@ public sealed partial class ServiceMonitoringOptions
             || options.AutoDiscovery.MaxNetworkConcurrency is < 1 or > 256
             || options.AutoDiscovery.NetworkOfflineRetentionMinutes is < 1 or > 1_440
             || options.AutoDiscovery.MdnsQueryIntervalSeconds is < 15 or > 3_600
+            || options.AutoDiscovery.SsdpQueryIntervalSeconds is < 30 or > 3_600
+            || options.AutoDiscovery.SsdpResponseWindowSeconds is < 1 or > 5
             || string.IsNullOrWhiteSpace(options.AliasesFilePath)
             || string.IsNullOrWhiteSpace(options.DeviceAliasesFilePath)
             || options.AutoDiscovery.ExcludedPorts.Any(port => port is < 1 or > 65_535)
@@ -86,6 +88,8 @@ public sealed class ServiceAutoDiscoveryOptions
     public bool IncludeSystemd { get; init; } = true;
     public bool IncludeLocalNetwork { get; init; } = true;
     public bool IncludeMdns { get; init; } = true;
+    public bool IncludeSsdp { get; init; } = true;
+    public bool IncludeNetBios { get; init; } = true;
     public int HttpProbeTimeoutMilliseconds { get; init; } = 800;
     public int MaxDiscoveredServices { get; init; } = 300;
     public int NetworkScanIntervalSeconds { get; init; } = 5;
@@ -95,11 +99,41 @@ public sealed class ServiceAutoDiscoveryOptions
     public int MaxNetworkConcurrency { get; init; } = 64;
     public int NetworkOfflineRetentionMinutes { get; init; } = 30;
     public int MdnsQueryIntervalSeconds { get; init; } = 60;
+    public int SsdpQueryIntervalSeconds { get; init; } = 120;
+    public int SsdpResponseWindowSeconds { get; init; } = 2;
     public int[] NetworkPorts { get; init; } =
     [
-        22, 80, 443, 1883, 3000, 3001, 3306, 4000, 4173, 4200,
-        5000, 5001, 5080, 5173, 5174, 5432, 6379, 8000, 8001, 8080,
-        8081, 8096, 8123, 8443, 8888, 8920, 9000, 9090, 9200, 30120, 32400,
+        22,
+        80,
+        443,
+        1883,
+        3000,
+        3001,
+        3306,
+        4000,
+        4173,
+        4200,
+        5000,
+        5001,
+        5080,
+        5173,
+        5174,
+        5432,
+        6379,
+        8000,
+        8001,
+        8080,
+        8081,
+        8096,
+        8123,
+        8443,
+        8888,
+        8920,
+        9000,
+        9090,
+        9200,
+        30120,
+        32400,
     ];
     public int[] ExcludedPorts { get; init; } = [];
 }

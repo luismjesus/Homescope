@@ -4,6 +4,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HomeScope.Api", "backend\HomeScope.Api\HomeScope.Api.csproj", "{5DF55C70-C812-44F9-8A02-18EA9463A47B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HomeScope.Api.Tests", "backend\HomeScope.Api.Tests\HomeScope.Api.Tests.csproj", "{E13B335A-36BD-4ED5-A2E9-20FD62AB9B68}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -14,5 +16,9 @@ Global
 		{5DF55C70-C812-44F9-8A02-18EA9463A47B}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5DF55C70-C812-44F9-8A02-18EA9463A47B}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5DF55C70-C812-44F9-8A02-18EA9463A47B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E13B335A-36BD-4ED5-A2E9-20FD62AB9B68}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E13B335A-36BD-4ED5-A2E9-20FD62AB9B68}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E13B335A-36BD-4ED5-A2E9-20FD62AB9B68}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E13B335A-36BD-4ED5-A2E9-20FD62AB9B68}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 EndGlobal

@@ -71,11 +71,23 @@ builder.Services.AddHttpClient("ServiceDiscovery", client =>
     AllowAutoRedirect = false,
     UseProxy = false,
 });
+builder.Services.AddHttpClient("DeviceDescription", client =>
+{
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("HomeScope-Discovery/0.3");
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseProxy = false,
+});
 builder.Services.AddSingleton<ServiceAliasStore>();
 builder.Services.AddSingleton<DeviceAliasStore>();
 builder.Services.AddSingleton<MdnsNameResolver>();
 builder.Services.AddSingleton<IMdnsNameResolver>(services => services.GetRequiredService<MdnsNameResolver>());
 builder.Services.AddHostedService(services => services.GetRequiredService<MdnsNameResolver>());
+builder.Services.AddSingleton<SsdpNameResolver>();
+builder.Services.AddSingleton<ISsdpNameResolver>(services => services.GetRequiredService<SsdpNameResolver>());
+builder.Services.AddHostedService(services => services.GetRequiredService<SsdpNameResolver>());
+builder.Services.AddSingleton<INetBiosNameResolver, NetBiosNameResolver>();
 builder.Services.AddSingleton<INetworkDiscovery, NetworkDiscovery>();
 builder.Services.AddHostedService<NetworkDiscoveryBackgroundService>();
 builder.Services.AddSingleton<IServiceDiscovery, LocalServiceDiscovery>();

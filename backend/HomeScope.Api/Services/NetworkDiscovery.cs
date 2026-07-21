@@ -17,6 +17,8 @@ public sealed partial class NetworkDiscovery(
     IOptionsMonitor<ServiceMonitoringOptions> options,
     DeviceAliasStore deviceAliases,
     IMdnsNameResolver mdnsNames,
+    ISsdpNameResolver ssdpNames,
+    INetBiosNameResolver netBiosNames,
     HistoryEventStore history,
     ILogger<NetworkDiscovery> logger) : INetworkDiscovery
 {
@@ -547,15 +549,18 @@ public sealed partial class NetworkDiscovery(
         }, async (address, token) =>
         {
             var mdnsName = settings.IncludeMdns ? mdnsNames.GetName(address) : null;
-            var hostName = mdnsName ?? await TryResolveHostNameAsync(address, settings.NetworkConnectTimeoutMilliseconds * 2, token);
+            var ssdpName = settings.IncludeSsdp ? ssdpNames.GetName(address) : null;
+            var dnsName = mdnsName is null && ssdpName is null
+                ? await TryResolveHostNameAsync(address, settings.NetworkConnectTimeoutMilliseconds * 2, token)
+                : null;
+            var netBiosName = mdnsName is null && ssdpName is null && dnsName is null && settings.IncludeNetBios
+                ? await netBiosNames.ResolveAsync(address, settings.NetworkConnectTimeoutMilliseconds * 3, token)
+                : null;
+            var hostName = mdnsName ?? ssdpName ?? dnsName ?? netBiosName;
             var identified = !string.IsNullOrWhiteSpace(hostName);
             devices.Add(new DiscoveredDevice(
                 identified ? hostName! : "Dispositivo desconhecido",
-                mdnsName is not null
-                    ? "Rede local · mDNS/Bonjour"
-                    : identified
-                        ? "Rede local · nome DNS"
-                        : "Rede local · identidade por confirmar",
+                DescribeNameSource(mdnsName, ssdpName, dnsName, netBiosName),
                 address.ToString(),
                 neighbours.GetValueOrDefault(address),
                 identified,
@@ -563,6 +568,19 @@ public sealed partial class NetworkDiscovery(
         });
 
         return devices.ToArray();
+    }
+
+    private static string DescribeNameSource(
+        string? mdnsName,
+        string? ssdpName,
+        string? dnsName,
+        string? netBiosName)
+    {
+        if (mdnsName is not null) return "Rede local · mDNS/Bonjour";
+        if (ssdpName is not null) return "Rede local · UPnP/SSDP";
+        if (dnsName is not null) return "Rede local · nome DNS";
+        if (netBiosName is not null) return "Rede local · NetBIOS";
+        return "Rede local · identidade por confirmar";
     }
 
     private static async Task<string?> TryResolveHostNameAsync(IPAddress address, int timeoutMilliseconds, CancellationToken cancellationToken)

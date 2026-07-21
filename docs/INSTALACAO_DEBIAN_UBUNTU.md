@@ -253,14 +253,36 @@ Não uses `docker compose down -v`: a opção `-v` apaga a base de dados, o hist
 
 ## 11. Atualizar o HomeScope
 
-Depois de publicares novos commits:
+Depois de publicares novos commits, confirma primeiro que estás na pasta correta e que não existem alterações locais inesperadas:
 
 ```bash
 cd ~/Homescope
-git pull origin main
-docker compose --env-file deploy/.env up -d --build
-docker compose --env-file deploy/.env ps
+git status
 ```
+
+O ficheiro privado `deploy/.env` não aparece no estado porque está ignorado pelo Git. Se a árvore estiver limpa, transfere a versão nova:
+
+```bash
+git pull --ff-only origin main
+```
+
+Reconstrói as imagens alteradas e aplica a atualização sem apagar volumes:
+
+```bash
+docker compose --env-file deploy/.env up -d --build
+```
+
+Verifica o resultado:
+
+```bash
+docker compose --env-file deploy/.env ps
+curl http://127.0.0.1:5080/health
+curl http://127.0.0.1:8080/healthz
+```
+
+Não é necessário voltar a executar a instalação do Docker nem recriar `deploy/.env`. Também não uses `down -v`, porque essa opção apaga a base de dados e os nomes personalizados.
+
+Depois de uma atualização da descoberta de nomes, aguarda até dois minutos e atualiza a página de dispositivos. O HomeScope procura nomes por mDNS/Bonjour, UPnP/SSDP, DNS inverso e NetBIOS; alguns equipamentos só respondem quando estão acordados ou quando o UPnP está ativo na rede local.
 
 ### Retomar uma instalação que parou com a API `unhealthy`
 
