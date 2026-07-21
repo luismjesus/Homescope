@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   Activity,
   Bell,
@@ -20,6 +20,7 @@ import {
   MonitorSmartphone,
   MoreHorizontal,
   Network,
+  Pencil,
   Router,
   Search,
   Server,
@@ -33,8 +34,13 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { renameMonitoredService } from './api/homeScopeApi'
 import { appConfig } from './config'
+import { useNetworkDevices } from './hooks/useNetworkDevices'
+import { useServiceMonitoring } from './hooks/useServiceMonitoring'
 import { useSystemMetrics, type MetricsConnectionState } from './hooks/useSystemMetrics'
+import type { NetworkDeviceSnapshot } from './types/networkDevices'
+import type { ServiceStatusSnapshot } from './types/serviceMonitoring'
 import type { SystemMetricsSnapshot } from './types/systemMetrics'
 import { buildSparklinePoints, formatBytes, formatDuration, formatMetric } from './utils/formatMetrics'
 
@@ -43,6 +49,7 @@ type DeviceStatus = 'online' | 'idle' | 'offline'
 type ServiceStatus = 'operational' | 'warning' | 'offline'
 
 type Device = {
+  id: string
   name: string
   description: string
   ip: string
@@ -51,9 +58,11 @@ type Device = {
   lastSeen: string
   icon: LucideIcon
   isNew?: boolean
+  isIdentified: boolean
 }
 
 type Service = {
+  id?: string
   name: string
   detail: string
   status: ServiceStatus
@@ -69,8 +78,9 @@ const navigation: { id: View; label: string; icon: LucideIcon }[] = [
   { id: 'history', label: 'Histórico', icon: History },
 ]
 
-const devices: Device[] = [
+const demoDevices: Device[] = [
   {
+    id: 'demo-server',
     name: 'Servidor Ubuntu',
     description: 'Ethernet · Servidor principal',
     ip: '192.168.1.10',
@@ -78,8 +88,10 @@ const devices: Device[] = [
     status: 'online',
     lastSeen: 'Agora',
     icon: Server,
+    isIdentified: true,
   },
   {
+    id: 'demo-pc',
     name: 'PC Luís',
     description: 'Ethernet · Windows 11',
     ip: '192.168.1.21',
@@ -87,8 +99,10 @@ const devices: Device[] = [
     status: 'online',
     lastSeen: 'Agora',
     icon: Laptop,
+    isIdentified: true,
   },
   {
+    id: 'demo-tv',
     name: 'TV da sala',
     description: 'Wi-Fi · Smart TV',
     ip: '192.168.1.34',
@@ -96,8 +110,10 @@ const devices: Device[] = [
     status: 'idle',
     lastSeen: 'Há 4 min',
     icon: Tv,
+    isIdentified: true,
   },
   {
+    id: 'demo-phone',
     name: 'Telemóvel',
     description: 'Wi-Fi · Android',
     ip: '192.168.1.42',
@@ -105,8 +121,10 @@ const devices: Device[] = [
     status: 'online',
     lastSeen: 'Agora',
     icon: Smartphone,
+    isIdentified: true,
   },
   {
+    id: 'demo-unknown',
     name: 'Dispositivo desconhecido',
     description: 'Wi-Fi · Fabricante por identificar',
     ip: '192.168.1.67',
@@ -115,8 +133,10 @@ const devices: Device[] = [
     lastSeen: 'Há 2 min',
     icon: CircleHelp,
     isNew: true,
+    isIdentified: false,
   },
   {
+    id: 'demo-tablet',
     name: 'Tablet',
     description: 'Wi-Fi · Android',
     ip: '192.168.1.58',
@@ -124,10 +144,11 @@ const devices: Device[] = [
     status: 'offline',
     lastSeen: 'Ontem, 23:14',
     icon: MonitorSmartphone,
+    isIdentified: true,
   },
 ]
 
-const services: Service[] = [
+const demoServices: Service[] = [
   {
     name: 'HomeScope API',
     detail: 'api.homescope.local',
@@ -216,17 +237,17 @@ const liveViewCopy: Record<View, { eyebrow: string; title: string; description: 
   overview: {
     eyebrow: 'Servidor real',
     title: 'Métricas do sistema',
-    description: 'CPU, memória, armazenamento, temperatura e uptime recolhidos pela HomeScope API.',
+    description: 'Métricas do sistema e serviços configurados recolhidos pela HomeScope API.',
   },
   devices: {
-    eyebrow: 'Módulo em demonstração',
+    eyebrow: 'Descoberta automática',
     title: 'Dispositivos',
-    description: 'A deteção da rede ainda não está ligada; os equipamentos apresentados nesta página são fictícios.',
+    description: 'Equipamentos ativos detetados automaticamente na rede local, com IP, MAC e última deteção.',
   },
   services: {
-    eyebrow: 'Módulo em demonstração',
+    eyebrow: 'Monitorização real',
     title: 'Serviços',
-    description: 'A monitorização de serviços será o próximo módulo; os estados apresentados ainda são fictícios.',
+    description: 'Serviços do servidor e de outros equipamentos da rede local detetados automaticamente.',
   },
   history: {
     eyebrow: 'Módulo em demonstração',
@@ -401,14 +422,56 @@ function NetworkChart({ isLive }: { isLive: boolean }) {
   )
 }
 
-function DeviceRows({ limit }: { limit?: number }) {
-  const visibleDevices = limit ? devices.slice(0, limit) : devices
+function formatLastSeen(value: string, now: Date): string {
+  const detectedAt = new Date(value)
+  const seconds = Math.max(0, Math.floor((now.getTime() - detectedAt.getTime()) / 1000))
+  if (seconds < 90) return 'Agora'
+  if (seconds < 3_600) return `Há ${Math.floor(seconds / 60)} min`
+  if (seconds < 86_400) return `Há ${Math.floor(seconds / 3_600)} h`
+  return detectedAt.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+function toDeviceViewModel(device: NetworkDeviceSnapshot, now: Date): Device {
+  const searchableName = `${device.name} ${device.description}`.toLowerCase()
+  const icon = device.isLocalHost
+    ? Server
+    : searchableName.includes('tv') || searchableName.includes('jellyfin')
+      ? Tv
+      : searchableName.includes('phone') || searchableName.includes('android') || searchableName.includes('iphone')
+        ? Smartphone
+        : searchableName.includes('laptop') || searchableName.includes('desktop') || searchableName.includes('pc')
+          ? Laptop
+          : device.isIdentified
+            ? MonitorSmartphone
+            : CircleHelp
+
+  return {
+    id: device.id,
+    name: device.name,
+    description: device.description,
+    ip: device.ipAddress,
+    mac: device.macAddress ?? 'MAC indisponível',
+    status: device.status,
+    lastSeen: formatLastSeen(device.lastSeenAtUtc, now),
+    icon,
+    isNew: device.isNew,
+    isIdentified: device.isIdentified,
+  }
+}
+
+function DeviceRows({ items, limit }: { items: Device[]; limit?: number }) {
+  const visibleDevices = limit ? items.slice(0, limit) : items
+
+  if (visibleDevices.length === 0) {
+    return <div className="empty-state"><Wifi size={24} /><strong>A pesquisar a rede</strong><span>Os equipamentos aparecem depois da primeira pesquisa.</span></div>
+  }
+
   return (
     <div className="device-list">
       {visibleDevices.map((device) => {
         const Icon = device.icon
         return (
-          <div className="device-row" key={device.ip}>
+          <div className="device-row" key={device.id}>
             <span className="device-icon"><Icon size={19} /></span>
             <div className="device-main">
               <div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div>
@@ -424,17 +487,55 @@ function DeviceRows({ limit }: { limit?: number }) {
   )
 }
 
-function ServiceCards({ compact = false }: { compact?: boolean }) {
-  const visibleServices = compact ? services.slice(0, 3) : services
+function toServiceViewModel(service: ServiceStatusSnapshot, now: Date): Service {
+  const availableSince = service.availableSinceUtc ? new Date(service.availableSinceUtc) : null
+  const availableSeconds = availableSince
+    ? Math.max(0, Math.floor((now.getTime() - availableSince.getTime()) / 1000))
+    : null
+  const iconByType: Record<ServiceStatusSnapshot['type'], LucideIcon> = {
+    http: Activity,
+    tcp: Network,
+    systemd: Server,
+    docker: Container,
+  }
+
+  return {
+    id: service.id,
+    name: service.name,
+    detail: service.detail,
+    status: service.status,
+    latency: service.latencyMs === null ? '—' : `${service.latencyMs.toLocaleString('pt-PT', { maximumFractionDigits: 1 })} ms`,
+    uptime: availableSeconds === null ? '—' : formatDuration(availableSeconds),
+    icon: iconByType[service.type] ?? Boxes,
+  }
+}
+
+function ServiceCards({
+  compact = false,
+  items = demoServices,
+  emptyMessage = 'Não existem serviços configurados.',
+  onRename,
+}: {
+  compact?: boolean
+  items?: Service[]
+  emptyMessage?: string
+  onRename?: (service: Service) => void
+}) {
+  const visibleServices = compact ? items.slice(0, 3) : items
+
+  if (visibleServices.length === 0) {
+    return <div className={`service-empty ${compact ? 'service-empty--compact' : ''}`}><Boxes size={24} /><strong>Sem serviços</strong><span>{emptyMessage}</span></div>
+  }
+
   return (
     <div className={compact ? 'service-list' : 'service-grid'}>
       {visibleServices.map((service) => {
         const Icon = service.icon
         return (
-          <article className={`service-card ${compact ? 'service-card--compact' : ''}`} key={service.name}>
+          <article className={`service-card ${compact ? 'service-card--compact' : ''}`} key={service.id || service.name}>
             <div className="service-card__icon"><Icon size={19} /></div>
             <div className="service-card__main">
-              <strong>{service.name}</strong>
+              <div className="service-card__title"><strong>{service.name}</strong>{!compact && service.id && onRename && <button className="service-rename" type="button" onClick={() => onRename(service)} aria-label={`Renomear ${service.name}`}><Pencil size={13} /></button>}</div>
               <span>{service.detail}</span>
             </div>
             {!compact && <div className="service-card__metric"><span>Latência</span><strong>{service.latency}</strong></div>}
@@ -467,11 +568,17 @@ function Overview({
   metrics,
   history,
   connection,
+  serviceItems,
+  serviceConnection,
+  deviceItems,
 }: {
   navigate: (view: View) => void
   metrics: SystemMetricsSnapshot | null
   history: SystemMetricsSnapshot[]
   connection: MetricsConnectionState
+  serviceItems: Service[]
+  serviceConnection: MetricsConnectionState
+  deviceItems: Device[]
 }) {
   const isLive = appConfig.mode === 'live'
   const primaryDisk = metrics?.disks[0]
@@ -497,13 +604,13 @@ function Overview({
       <section className="content-grid">
         <article className="panel devices-panel">
           <SectionHeading title="Dispositivos recentes" action="Ver todos" />
-          <DeviceRows limit={4} />
-          <button className="panel-link" type="button" onClick={() => navigate('devices')}>Ver os {devices.length} dispositivos <ChevronRight size={16} /></button>
+          <DeviceRows items={deviceItems} limit={4} />
+          <button className="panel-link" type="button" onClick={() => navigate('devices')}>Ver os {deviceItems.length} dispositivos <ChevronRight size={16} /></button>
         </article>
         <div className="side-stack">
           <article className="panel">
             <SectionHeading title="Serviços" />
-            <ServiceCards compact />
+            <ServiceCards compact items={serviceItems} emptyMessage={serviceConnection === 'connecting' ? 'A verificar serviços…' : serviceConnection === 'offline' ? 'Reinicia a HomeScope API para carregar este módulo.' : 'Configura um alvo na API.'} />
             <button className="panel-link" type="button" onClick={() => navigate('services')}>Gerir serviços <ChevronRight size={16} /></button>
           </article>
           <article className="panel incident-preview">
@@ -517,15 +624,18 @@ function Overview({
   )
 }
 
-function DevicesView() {
+function DevicesView({ items, connection }: { items: Device[]; connection: MetricsConnectionState }) {
   const [query, setQuery] = useState('')
-  const filtered = useMemo(() => devices.filter((device) => `${device.name} ${device.ip} ${device.description}`.toLowerCase().includes(query.toLowerCase())), [query])
+  const filtered = useMemo(() => items.filter((device) => `${device.name} ${device.ip} ${device.mac} ${device.description}`.toLowerCase().includes(query.toLowerCase())), [items, query])
+  const onlineCount = items.filter(device => device.status === 'online').length
+  const offlineCount = items.filter(device => device.status === 'offline').length
+  const unidentifiedCount = items.filter(device => !device.isIdentified).length
   return (
     <section className="page-section">
       <div className="summary-strip">
-        <div><Wifi size={19} /><span><strong>5</strong> online</span></div>
-        <div><WifiOff size={19} /><span><strong>1</strong> offline</span></div>
-        <div className="summary-strip__warning"><ShieldCheck size={19} /><span><strong>1</strong> por identificar</span></div>
+        <div><Wifi size={19} /><span><strong>{onlineCount}</strong> online</span></div>
+        <div><WifiOff size={19} /><span><strong>{offlineCount}</strong> offline</span></div>
+        <div className="summary-strip__warning"><ShieldCheck size={19} /><span><strong>{unidentifiedCount}</strong> por identificar</span></div>
       </div>
       <article className="panel table-panel">
         <div className="table-toolbar">
@@ -534,22 +644,83 @@ function DevicesView() {
         </div>
         {filtered.length ? <div className="device-list">{filtered.map((device) => {
           const Icon = device.icon
-          return <div className="device-row" key={device.ip}><span className="device-icon"><Icon size={19} /></span><div className="device-main"><div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div><span>{device.description}</span></div><div className="device-address"><strong>{device.ip}</strong><span>{device.mac}</span></div><div className="device-seen"><span className={`status-label status-label--${device.status}`}><StatusDot status={device.status} />{device.status === 'online' ? 'Online' : device.status === 'idle' ? 'Inativo' : 'Offline'}</span><small>{device.lastSeen}</small></div><button className="icon-button icon-button--quiet" type="button" aria-label={`Mais opções para ${device.name}`}><MoreHorizontal size={18} /></button></div>
-        })}</div> : <div className="empty-state"><Search size={24} /><strong>Nenhum dispositivo encontrado</strong><span>Experimenta pesquisar outro nome ou endereço IP.</span></div>}
+          return <div className="device-row" key={device.id}><span className="device-icon"><Icon size={19} /></span><div className="device-main"><div><strong>{device.name}</strong>{device.isNew && <span className="new-badge">Novo</span>}</div><span>{device.description}</span></div><div className="device-address"><strong>{device.ip}</strong><span>{device.mac}</span></div><div className="device-seen"><span className={`status-label status-label--${device.status}`}><StatusDot status={device.status} />{device.status === 'online' ? 'Online' : device.status === 'idle' ? 'Inativo' : 'Offline'}</span><small>{device.lastSeen}</small></div><button className="icon-button icon-button--quiet" type="button" aria-label={`Mais opções para ${device.name}`}><MoreHorizontal size={18} /></button></div>
+        })}</div> : <div className="empty-state"><Search size={24} /><strong>{connection === 'connecting' ? 'A pesquisar a rede…' : 'Nenhum dispositivo encontrado'}</strong><span>{connection === 'offline' ? 'Reinicia a HomeScope API para carregar este módulo.' : 'Experimenta pesquisar outro nome, IP ou MAC.'}</span></div>}
       </article>
     </section>
   )
 }
 
-function ServicesView() {
+function ServicesView({
+  items,
+  connection,
+  onRefresh,
+}: {
+  items: Service[]
+  connection: MetricsConnectionState
+  onRefresh: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [editing, setEditing] = useState<Service | null>(null)
+  const [aliasName, setAliasName] = useState('')
+  const [renameError, setRenameError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const operational = items.filter(service => service.status === 'operational').length
+  const warnings = items.filter(service => service.status === 'warning').length
+  const offline = items.filter(service => service.status === 'offline').length
+  const filteredItems = useMemo(() => items.filter(service =>
+    `${service.name} ${service.detail} ${service.status}`.toLowerCase().includes(query.toLowerCase())), [items, query])
+
+  const startRename = (service: Service) => {
+    setEditing(service)
+    setAliasName(service.name)
+    setRenameError(null)
+  }
+
+  const submitRename = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!editing?.id || !aliasName.trim()) return
+
+    setSaving(true)
+    setRenameError(null)
+    try {
+      await renameMonitoredService(editing.id, aliasName.trim())
+      setEditing(null)
+      onRefresh()
+    } catch (error) {
+      setRenameError(error instanceof Error ? error.message : 'Não foi possível renomear o serviço.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <section className="page-section">
       <div className="summary-strip">
-        <div><Check size={19} /><span><strong>3</strong> operacionais</span></div>
-        <div><Clock3 size={19} /><span><strong>99,9%</strong> uptime médio</span></div>
-        <div><Activity size={19} /><span><strong>18 ms</strong> latência média</span></div>
+        <div><Check size={19} /><span><strong>{operational}</strong> operacionais</span></div>
+        <div className={warnings > 0 ? 'summary-strip__warning' : ''}><Clock3 size={19} /><span><strong>{warnings}</strong> em atenção</span></div>
+        <div><WifiOff size={19} /><span><strong>{offline}</strong> offline</span></div>
       </div>
-      <ServiceCards />
+      <div className="service-toolbar">
+        <span>{items.length} serviços detetados</span>
+        <label className="search-field"><Search size={17} /><span className="sr-only">Pesquisar serviços</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Pesquisar serviço…" /></label>
+      </div>
+      <ServiceCards items={filteredItems} onRename={startRename} emptyMessage={connection === 'connecting' ? 'A API está a fazer a primeira verificação.' : connection === 'offline' ? 'Não foi possível obter os serviços. Reinicia a HomeScope API.' : query ? 'Nenhum serviço corresponde à pesquisa.' : 'Ainda não foi encontrado nenhum serviço observável.'} />
+      {editing && (
+        <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setEditing(null)}>
+          <form className="rename-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-service-title" onSubmit={submitRename}>
+            <span className="icon-box"><Pencil size={17} /></span>
+            <h2 id="rename-service-title">Renomear serviço</h2>
+            <p>O novo nome fica guardado apenas nesta instalação do HomeScope.</p>
+            <label><span>Nome apresentado</span><input autoFocus maxLength={80} value={aliasName} onChange={(event) => setAliasName(event.target.value)} /></label>
+            {renameError && <div className="rename-dialog__error">{renameError}</div>}
+            <div className="rename-dialog__actions">
+              <button type="button" onClick={() => setEditing(null)} disabled={saving}>Cancelar</button>
+              <button type="submit" disabled={saving || !aliasName.trim()}>{saving ? 'A guardar…' : 'Guardar nome'}</button>
+            </div>
+          </form>
+        </div>
+      )}
     </section>
   )
 }
@@ -580,6 +751,8 @@ export default function App() {
   const [now, setNow] = useState(new Date())
   const [mobileOpen, setMobileOpen] = useState(false)
   const metricsState = useSystemMetrics()
+  const serviceState = useServiceMonitoring()
+  const deviceState = useNetworkDevices()
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 30_000)
@@ -587,6 +760,18 @@ export default function App() {
   }, [])
 
   const isLive = appConfig.mode === 'live'
+  const serviceItems = useMemo(
+    () => isLive
+      ? (serviceState.current?.services.map(service => toServiceViewModel(service, now)) ?? [])
+      : demoServices,
+    [isLive, now, serviceState.current],
+  )
+  const deviceItems = useMemo(
+    () => isLive
+      ? (deviceState.current?.devices.map(device => toDeviceViewModel(device, now)) ?? [])
+      : demoDevices,
+    [deviceState.current, isLive, now],
+  )
   const currentCopy = isLive ? liveViewCopy[activeView] : viewCopy[activeView]
   const connectionStatus: DeviceStatus | ServiceStatus = metricsState.connection === 'online'
     ? 'online'
@@ -622,14 +807,14 @@ export default function App() {
           <span className="nav-label">Dashboard</span>
           {navigation.map((item) => {
             const Icon = item.icon
-            return <button className={activeView === item.id ? 'nav-item nav-item--active' : 'nav-item'} key={item.id} type="button" onClick={() => navigate(item.id)}><Icon size={19} /><span>{item.label}</span>{item.id === 'devices' && <b>6</b>}</button>
+            return <button className={activeView === item.id ? 'nav-item nav-item--active' : 'nav-item'} key={item.id} type="button" onClick={() => navigate(item.id)}><Icon size={19} /><span>{item.label}</span>{item.id === 'devices' && <b>{deviceItems.length}</b>}</button>
           })}
         </nav>
 
         <div className="sidebar-bottom">
           <div className="demo-card">
             <span><ShieldCheck size={18} /></span>
-            <div><strong>{isLive ? 'Modo híbrido' : 'Modo demo'}</strong><small>{isLive ? 'Métricas reais · restantes dados demo' : 'Dados fictícios ativos'}</small></div>
+            <div><strong>{isLive ? 'Modo híbrido' : 'Modo demo'}</strong><small>{isLive ? 'Métricas, rede e serviços reais' : 'Dados fictícios ativos'}</small></div>
           </div>
           <button className="nav-item" type="button"><Settings size={19} /><span>Definições</span></button>
           <div className="profile-card">
@@ -662,9 +847,9 @@ export default function App() {
             <div className="quick-status"><Router size={20} /><div><span>{isLive ? 'Recolha' : 'Internet'}</span><strong>{isLive ? `A cada ${Math.round(appConfig.metricsRefreshMs / 1000)}s` : '942 Mbps'}</strong></div><span className="quick-status__ping">{isLive ? (metricsState.connection === 'online' ? 'ativa' : '—') : '14 ms'}</span></div>
           </header>
 
-          {activeView === 'overview' && <Overview navigate={navigate} metrics={metricsState.current} history={metricsState.history} connection={metricsState.connection} />}
-          {activeView === 'devices' && <DevicesView />}
-          {activeView === 'services' && <ServicesView />}
+          {activeView === 'overview' && <Overview navigate={navigate} metrics={metricsState.current} history={metricsState.history} connection={metricsState.connection} serviceItems={serviceItems} serviceConnection={serviceState.connection} deviceItems={deviceItems} />}
+          {activeView === 'devices' && <DevicesView items={deviceItems} connection={deviceState.connection} />}
+          {activeView === 'services' && <ServicesView items={serviceItems} connection={serviceState.connection} onRefresh={serviceState.refresh} />}
           {activeView === 'history' && <HistoryView />}
         </div>
       </main>

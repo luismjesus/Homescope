@@ -4,7 +4,7 @@
 
 O **HomeScope** é um painel self-hosted para acompanhar o estado de um servidor doméstico, os serviços que nele correm e os dispositivos presentes na rede local.
 
-O projeto inclui um modo de demonstração seguro e uma primeira integração real com o servidor. Em modo `live`, CPU, memória, armazenamento, temperatura e uptime são recolhidos pela API; dispositivos, serviços, rede e histórico continuam identificados como demonstração até os respetivos módulos serem implementados.
+O projeto inclui um modo de demonstração seguro e integrações reais com o servidor. Em modo `live`, as métricas, os dispositivos da rede e o estado dos serviços locais ou remotos são recolhidos pela API; o histórico continua identificado como demonstração até ser implementado com PostgreSQL.
 
 ## Estado atual
 
@@ -18,7 +18,9 @@ O projeto inclui um modo de demonstração seguro e uma primeira integração re
 - [x] API em ASP.NET Core
 - [ ] Persistência em PostgreSQL
 - [x] Recolha de CPU, memória, disco, temperatura e uptime
-- [ ] Deteção de dispositivos na rede local
+- [x] Monitorização configurável por HTTP, TCP, systemd e Docker
+- [x] Descoberta automática de serviços no servidor e na rede, com renomeação na aplicação
+- [x] Deteção de dispositivos na rede local com IP, MAC, estado e última deteção
 - [ ] Atualizações em tempo real com SignalR
 - [ ] Autenticação e notificações
 - [ ] Deployment com Docker Compose
@@ -51,7 +53,9 @@ flowchart LR
     Collector --> Network["Rede doméstica"]
 ```
 
-## Módulo atual: métricas do sistema
+## Módulos atuais
+
+### Métricas do sistema
 
 A API expõe um contrato versionado em `GET /api/v1/system/metrics` e recolhe dados sem comandos shell nem permissões de administrador:
 
@@ -64,12 +68,38 @@ No Windows, alguns sensores só ficam acessíveis quando a API é iniciada num t
 
 O hostname está oculto por predefinição. Não existem IPs, MAC addresses, credenciais ou nomes de redes reais no repositório.
 
+### Serviços e containers
+
+A API descobre serviços automaticamente, verifica alvos adicionais em background e expõe o resultado em `GET /api/v1/services`:
+
+- portas TCP locais e respetivos processos;
+- aplicações HTTP, incluindo o título apresentado pela aplicação e a latência;
+- aplicações e portas comuns noutros computadores da mesma rede local;
+- todos os containers Docker, incluindo containers parados e health checks;
+- unidades `systemd` no Ubuntu, incluindo estados ativos, parados ou em falha;
+- alvos manuais HTTP, TCP, `systemd` e Docker para health checks específicos.
+
+As verificações usam timeouts, não executam comandos através de uma shell e mantêm em memória o momento da última alteração e há quanto tempo o serviço está disponível. A pesquisa LAN percorre apenas sub-redes IPv4 privadas diretamente ligadas, limita redes grandes ao segmento `/24` da máquina e testa uma lista configurável de portas comuns em vez de fazer um varrimento total.
+
+Os serviços podem ser pesquisados e renomeados diretamente no dashboard. Os nomes personalizados são guardados em `data/service-aliases.json`, um ficheiro local ignorado pelo Git. O histórico persistente será acrescentado no módulo PostgreSQL.
+
+### Dispositivos da rede
+
+A mesma pesquisa expõe os equipamentos em `GET /api/v1/network/devices`. A API combina respostas de rede com a tabela ARP/neighbour do sistema para apresentar:
+
+- estado online ou offline;
+- endereço IP e MAC, quando disponibilizado pelo sistema operativo;
+- hostname anunciado na rede, quando resolvido;
+- primeira e última deteção durante a execução atual.
+
+Os equipamentos e serviços que desaparecem permanecem offline durante 30 minutos por predefinição. Estes dados existem apenas em memória: não são escritos no código nem enviados para o Git. A persistência entre reinícios será adicionada com PostgreSQL.
+
 ## Executar localmente
 
 Requisitos:
 
 - Node.js
-- pnpm
+- npm ou pnpm
 - .NET SDK 8
 
 ### 1. Iniciar a API
@@ -83,6 +113,8 @@ A API fica disponível em `http://127.0.0.1:5080`. Para confirmar:
 ```text
 http://127.0.0.1:5080/health
 http://127.0.0.1:5080/api/v1/system/metrics
+http://127.0.0.1:5080/api/v1/services
+http://127.0.0.1:5080/api/v1/network/devices
 ```
 
 ### 2. Escolher o modo do frontend
@@ -98,9 +130,11 @@ Mantém `VITE_HOMESCOPE_MODE=demo` em deployments públicos.
 ### 3. Iniciar o frontend
 
 ```bash
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
+
+Os comandos equivalentes com `pnpm` também são suportados.
 
 A aplicação fica disponível em `http://127.0.0.1:4173`.
 
@@ -119,11 +153,42 @@ HomeScope__Cors__AllowedOrigins__0=http://127.0.0.1:4173
 
 Para monitorizar vários volumes, adiciona `DiskPaths__1`, `DiskPaths__2`, etc. No Ubuntu, o caminho predefinido é `/`; no Windows é usada a unidade onde a API está instalada.
 
+### Personalizar a descoberta de rede e serviços
+
+A descoberta automática e a monitorização da própria HomeScope API funcionam sem configuração. O ficheiro local só é necessário para excluir portas, desligar tipos de descoberta ou criar health checks específicos:
+
+```powershell
+Copy-Item backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
+```
+
+No Ubuntu:
+
+```bash
+cp backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
+```
+
+Edita `appsettings.Local.json`, ativa os alvos pretendidos e ajusta os nomes, endereços, portas ou exclusões. `NetworkPorts` controla as portas pesquisadas nos outros equipamentos e `NetworkScanIntervalSeconds` controla o intervalo da pesquisa. Este ficheiro está ignorado pelo Git e pode conter a configuração específica de cada casa.
+
+Para uma aplicação noutro portátil aparecer automaticamente, ela tem de escutar no IP da rede ou em `0.0.0.0`, a porta tem de constar de `NetworkPorts` e a firewall desse portátil tem de aceitar ligações da rede privada. Uma aplicação ligada apenas a `127.0.0.1` nunca fica acessível a outras máquinas.
+
+Exemplo de verificação TCP:
+
+```json
+{
+  "Id": "postgres-tcp",
+  "Name": "PostgreSQL",
+  "Type": "Tcp",
+  "Address": "127.0.0.1",
+  "Port": 5432,
+  "Enabled": true
+}
+```
+
 ## Build de produção
 
 ```bash
-pnpm build
-pnpm preview
+npm run build
+npm run preview
 ```
 
 ## Estrutura
@@ -151,7 +216,7 @@ homescope/
 
 ## Privacidade e segurança
 
-A instância doméstica não deve ser exposta diretamente à Internet. A demonstração pública utiliza dados sintéticos, enquanto a instalação real deve ficar limitada à rede local ou a uma VPN privada. O modo real nunca é ativado automaticamente e o hostname da máquina está oculto por predefinição.
+A instância doméstica não deve ser exposta diretamente à Internet. A demonstração pública utiliza dados sintéticos, enquanto a instalação real deve ficar limitada à rede local ou a uma VPN privada. O modo real nunca é ativado automaticamente e o hostname da máquina está oculto por predefinição. IPs, MACs e hostnames descobertos existem apenas na instância em execução e não entram em commits.
 
 Autenticação e reverse proxy ainda não fazem parte deste módulo. Até serem implementados, mantém a API ligada apenas a `127.0.0.1` e não abras a porta `5080` no router ou firewall.
 

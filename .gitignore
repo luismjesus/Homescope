@@ -9,6 +9,9 @@ dist/
 !.env.example
 *.local
 *.log
+backend/**/appsettings.Local.json
+backend/**/data/
 .DS_Store
 Thumbs.db
 tmp/
+.tmp/

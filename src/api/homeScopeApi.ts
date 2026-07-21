@@ -1,5 +1,7 @@
 import { appConfig } from '../config'
+import type { NetworkDeviceMonitoringSnapshot } from '../types/networkDevices'
 import type { SystemMetricsSnapshot } from '../types/systemMetrics'
+import type { ServiceMonitoringSnapshot } from '../types/serviceMonitoring'
 
 export class HomeScopeApiError extends Error {
   constructor(
@@ -27,4 +29,55 @@ export async function getSystemMetrics(signal?: AbortSignal): Promise<SystemMetr
   }
 
   return response.json() as Promise<SystemMetricsSnapshot>
+}
+
+export async function getMonitoredServices(signal?: AbortSignal): Promise<ServiceMonitoringSnapshot> {
+  const response = await fetch(`${appConfig.apiBaseUrl}/services`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+
+  if (!response.ok) {
+    throw new HomeScopeApiError(
+      response.status === 503
+        ? 'A API ainda está a verificar os serviços.'
+        : 'Não foi possível obter o estado dos serviços.',
+      response.status,
+    )
+  }
+
+  return response.json() as Promise<ServiceMonitoringSnapshot>
+}
+
+export async function getNetworkDevices(signal?: AbortSignal): Promise<NetworkDeviceMonitoringSnapshot> {
+  const response = await fetch(`${appConfig.apiBaseUrl}/network/devices`, {
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+
+  if (!response.ok) {
+    throw new HomeScopeApiError(
+      response.status === 503
+        ? 'A API ainda está a pesquisar a rede local.'
+        : 'Não foi possível obter os dispositivos da rede.',
+      response.status,
+    )
+  }
+
+  return response.json() as Promise<NetworkDeviceMonitoringSnapshot>
+}
+
+export async function renameMonitoredService(id: string, name: string): Promise<void> {
+  const response = await fetch(`${appConfig.apiBaseUrl}/services/${encodeURIComponent(id)}/alias`, {
+    method: 'PUT',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ name }),
+  })
+
+  if (!response.ok) {
+    throw new HomeScopeApiError('Não foi possível guardar o novo nome do serviço.', response.status)
+  }
 }

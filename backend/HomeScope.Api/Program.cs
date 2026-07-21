@@ -2,6 +2,14 @@ using HomeScope.Api.Options;
 using HomeScope.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.Configuration
+    .AddJsonFile("appsettings.Local.json", optional: true, reloadOnChange: true)
+    .AddEnvironmentVariables();
+
+if (args.Length > 0)
+{
+    builder.Configuration.AddCommandLine(args);
+}
 
 builder.Services
     .AddOptions<MetricsOptions>()
@@ -13,6 +21,12 @@ builder.Services
 builder.Services
     .AddOptions<DashboardCorsOptions>()
     .Bind(builder.Configuration.GetSection(DashboardCorsOptions.SectionName));
+
+builder.Services
+    .AddOptions<ServiceMonitoringOptions>()
+    .Bind(builder.Configuration.GetSection(ServiceMonitoringOptions.SectionName))
+    .Validate(ServiceMonitoringOptions.IsValid, "A configuração da monitorização de serviços é inválida.")
+    .ValidateOnStart();
 
 var allowedOrigins = builder.Configuration
     .GetSection($"{DashboardCorsOptions.SectionName}:AllowedOrigins")
@@ -34,6 +48,24 @@ builder.Services.AddCors(options =>
 builder.Services.AddSingleton<SystemMetricsCache>();
 builder.Services.AddSingleton<ISystemMetricsCollector, SystemMetricsCollector>();
 builder.Services.AddHostedService<SystemMetricsBackgroundService>();
+builder.Services.AddHttpClient("ServiceMonitor", client =>
+{
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("HomeScope/0.2");
+});
+builder.Services.AddHttpClient("ServiceDiscovery", client =>
+{
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("HomeScope-Discovery/0.2");
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+{
+    AllowAutoRedirect = false,
+    UseProxy = false,
+});
+builder.Services.AddSingleton<ServiceAliasStore>();
+builder.Services.AddSingleton<INetworkDiscovery, NetworkDiscovery>();
+builder.Services.AddSingleton<IServiceDiscovery, LocalServiceDiscovery>();
+builder.Services.AddSingleton<ServiceMonitorCache>();
+builder.Services.AddSingleton<IServiceMonitor, ServiceMonitor>();
+builder.Services.AddHostedService<ServiceMonitoringBackgroundService>();
 
 var app = builder.Build();
 
@@ -55,4 +87,51 @@ app.MapGet("/api/v1/system/metrics", (HttpContext context, SystemMetricsCache ca
         : Results.Ok(snapshot);
 });
 
+app.MapGet("/api/v1/services", (HttpContext context, ServiceMonitorCache cache) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var snapshot = cache.Current;
+    return snapshot is null
+        ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+        : Results.Ok(snapshot);
+});
+
+app.MapGet("/api/v1/network/devices", (HttpContext context, INetworkDiscovery discovery) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    var snapshot = discovery.CurrentDevices;
+    return snapshot is null
+        ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+        : Results.Ok(snapshot);
+});
+
+app.MapPut("/api/v1/services/{id}/alias", async (
+    string id,
+    ServiceAliasRequest request,
+    ServiceAliasStore aliases,
+    ServiceMonitorCache cache,
+    CancellationToken cancellationToken) =>
+{
+    var name = request.Name.Trim();
+    if (string.IsNullOrWhiteSpace(id) || id.Length > 160 || string.IsNullOrWhiteSpace(name) || name.Length > 80)
+    {
+        return Results.BadRequest(new { error = "O identificador ou nome do serviço é inválido." });
+    }
+
+    await aliases.SetAsync(id, name, cancellationToken);
+    cache.Rename(id, name);
+    return Results.NoContent();
+});
+
+app.MapDelete("/api/v1/services/{id}/alias", async (
+    string id,
+    ServiceAliasStore aliases,
+    CancellationToken cancellationToken) =>
+{
+    await aliases.RemoveAsync(id, cancellationToken);
+    return Results.NoContent();
+});
+
 app.Run();
+
+public sealed record ServiceAliasRequest(string Name);
