@@ -1,6 +1,6 @@
-# Instalar o HomeScope num servidor Ubuntu
+# Instalar o HomeScope num servidor Debian ou Ubuntu
 
-Este guia transfere o projeto através do GitHub e inicia a instalação completa com Docker Compose. No servidor só é necessário instalar Git e Docker; Node.js, pnpm, .NET, PostgreSQL e Caddy ficam dentro dos containers.
+Este guia transfere o projeto através do GitHub e inicia a instalação completa com Docker Compose. É compatível com Debian e Ubuntu. No servidor só é necessário instalar Git e Docker; Node.js, pnpm, .NET, PostgreSQL e Caddy ficam dentro dos containers.
 
 ## 1. Publicar o código mais recente
 
@@ -14,7 +14,15 @@ https://github.com/luismjesus/Homescope
 
 O ficheiro privado `deploy/.env` está ignorado pelo Git e não deve ser publicado.
 
-## 2. Preparar o Ubuntu
+## 2. Preparar o Debian ou Ubuntu
+
+Confirma primeiro o sistema e a versão:
+
+```bash
+cat /etc/os-release
+```
+
+O campo `ID` deve ser `debian` ou `ubuntu`. Depois, instala as dependências básicas:
 
 ```bash
 sudo apt update
@@ -24,11 +32,36 @@ sudo apt install -y git ca-certificates curl
 
 ## 3. Instalar Docker Engine e Docker Compose
 
-Os comandos seguintes usam o repositório oficial do Docker para Ubuntu.
+Os comandos seguintes detetam automaticamente se o servidor usa Debian ou Ubuntu e configuram o repositório oficial correspondente.
+
+Carrega os dados do sistema e valida a distribuição:
+
+```bash
+. /etc/os-release
+
+case "$ID" in
+  debian)
+    DOCKER_DISTRO="debian"
+    DOCKER_CODENAME="$VERSION_CODENAME"
+    ;;
+  ubuntu)
+    DOCKER_DISTRO="ubuntu"
+    DOCKER_CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+    ;;
+  *)
+    echo "Distribuição não suportada por este guia: $ID"
+    exit 1
+    ;;
+esac
+
+echo "A configurar Docker para $DOCKER_DISTRO ($DOCKER_CODENAME)"
+```
+
+Mantém este terminal aberto durante os comandos seguintes, pois as variáveis acabadas de criar serão reutilizadas.
 
 ```bash
 sudo install -m 0755 -d /etc/apt/keyrings
-sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+sudo curl -fsSL "https://download.docker.com/linux/$DOCKER_DISTRO/gpg" \
   -o /etc/apt/keyrings/docker.asc
 sudo chmod a+r /etc/apt/keyrings/docker.asc
 ```
@@ -36,8 +69,8 @@ sudo chmod a+r /etc/apt/keyrings/docker.asc
 ```bash
 sudo tee /etc/apt/sources.list.d/docker.sources > /dev/null <<EOF
 Types: deb
-URIs: https://download.docker.com/linux/ubuntu
-Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+URIs: https://download.docker.com/linux/$DOCKER_DISTRO
+Suites: $DOCKER_CODENAME
 Components: stable
 Architectures: $(dpkg --print-architecture)
 Signed-By: /etc/apt/keyrings/docker.asc
@@ -68,7 +101,7 @@ Para executar Docker sem `sudo`:
 sudo usermod -aG docker $USER
 ```
 
-Termina a sessão e volta a entrar no Ubuntu. O grupo `docker` concede permissões administrativas sobre a máquina.
+Termina a sessão e volta a entrar no servidor. O grupo `docker` concede permissões administrativas sobre a máquina.
 
 ```bash
 docker ps
@@ -149,7 +182,7 @@ Devem aparecer os serviços `database`, `api` e `web` com estado saudável.
 
 ## 7. Abrir o dashboard
 
-Descobre o IP do Ubuntu:
+Descobre o IP do servidor:
 
 ```bash
 hostname -I
@@ -170,13 +203,13 @@ curl http://127.0.0.1:5080/health
 
 ## 8. Configurar a firewall, se necessário
 
-Verifica se UFW está ativo:
+O Debian pode não ter UFW instalado. Verifica primeiro se o comando existe:
 
 ```bash
-sudo ufw status
+command -v ufw >/dev/null && sudo ufw status
 ```
 
-Se estiver ativo, permite o dashboard apenas para a rede doméstica. Substitui `192.168.1.0/24` pela sub-rede correta:
+Se o UFW estiver instalado e ativo, permite o dashboard apenas para a rede doméstica. Substitui `192.168.1.0/24` pela sub-rede correta:
 
 ```bash
 sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
@@ -233,7 +266,7 @@ docker compose --env-file deploy/.env ps
 
 Confirma no dashboard:
 
-- CPU, RAM, disco e uptime do Ubuntu;
+- CPU, RAM, disco e uptime do servidor;
 - temperatura, se o sensor estiver disponível;
 - dispositivos e nomes mDNS/Bonjour;
 - serviços agrupados por categoria;
@@ -252,6 +285,7 @@ Partilha o resultado sem incluir passwords ou o conteúdo de `deploy/.env`.
 
 ## Documentação oficial
 
+- [Instalar Docker Engine no Debian](https://docs.docker.com/engine/install/debian/)
 - [Instalar Docker Engine no Ubuntu](https://docs.docker.com/engine/install/ubuntu/)
 - [Passos pós-instalação do Docker no Linux](https://docs.docker.com/engine/install/linux-postinstall/)
 - [Instalar o plugin Docker Compose](https://docs.docker.com/compose/install/linux/)

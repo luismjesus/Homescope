@@ -107,9 +107,9 @@ Se a base de dados ficar indisponível, a monitorização não para: os eventos 
 
 ## Instalar com Docker Compose no Ubuntu
 
-Esta é a forma recomendada de instalar uma instância privada num servidor Ubuntu. Requer Docker Engine e o plugin Docker Compose.
+Esta é a forma recomendada de instalar uma instância privada num servidor Debian ou Ubuntu. Requer Docker Engine e o plugin Docker Compose.
 
-Para a instalação completa, segue o [guia passo a passo para Ubuntu](docs/INSTALACAO_UBUNTU.md). Este ficheiro faz parte do repositório e é transferido automaticamente com `git clone`.
+Para a instalação completa, segue o [guia passo a passo para Debian e Ubuntu](docs/INSTALACAO_DEBIAN_UBUNTU.md). Este ficheiro faz parte do repositório e é transferido automaticamente com `git clone`.
 
 ```bash
 cp deploy/.env.example deploy/.env
@@ -135,7 +135,7 @@ docker compose --env-file deploy/.env ps
 docker compose --env-file deploy/.env logs -f api
 ```
 
-O Compose foi desenhado especificamente para Docker Engine em Linux. A API usa a rede e o namespace de processos do host para descobrir a LAN e recebe `/proc` e `/sys` em modo somente de leitura. Para medir o disco sem expor os ficheiros pessoais ao container, o Compose cria a pasta vazia `/var/lib/homescope-host` no disco do servidor e monta apenas essa pasta. Assim, CPU, RAM, uptime, temperatura e capacidade do disco representam o servidor Ubuntu, não o container.
+O Compose foi desenhado especificamente para Docker Engine em Linux. A API usa a rede e o namespace de processos do host para descobrir a LAN e recebe `/proc` e `/sys` em modo somente de leitura. Para medir o disco sem expor os ficheiros pessoais ao container, o Compose cria a pasta vazia `/var/lib/homescope-host` no disco do servidor e monta apenas essa pasta. Assim, CPU, RAM, uptime, temperatura e capacidade do disco representam o servidor Debian ou Ubuntu, não o container.
 
 PostgreSQL só fica acessível através de `127.0.0.1` no servidor. O histórico e os nomes personalizados sobrevivem a reinícios através de volumes Docker. `docker compose down` remove os containers sem apagar esses volumes; não uses `down -v` se quiseres conservar os dados.
 
