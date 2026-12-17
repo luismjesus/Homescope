@@ -2,9 +2,12 @@
 
 Este guia transfere o projeto através do GitHub e inicia a instalação completa com Docker Compose. É compatível com Debian e Ubuntu. No servidor só é necessário instalar Git e Docker; Node.js, pnpm, .NET, PostgreSQL e Caddy ficam dentro dos containers.
 
-## 1. Publicar o código mais recente
+> [!IMPORTANT]
+> O HomeScope ainda não possui autenticação. Mantém a instância numa rede privada de confiança ou VPN privada. Não exponhas portas no router. Consulta [SECURITY.md](../SECURITY.md).
 
-No computador de desenvolvimento, confirma que todas as alterações foram adicionadas a um commit e faz `Push origin` através do GitHub Desktop.
+## 1. Repositório e pré-requisitos
+
+Se fores o autor de alterações locais que pretendes instalar, publica primeiro essas alterações de forma autorizada. Caso contrário, basta seguir os passos abaixo para obter a versão existente.
 
 Repositório:
 
@@ -160,10 +163,10 @@ Define a password correta antes do primeiro arranque. PostgreSQL conserva a pass
 
 ## 6. Validar e iniciar
 
-Valida primeiro a configuração:
+Valida primeiro a configuração sem imprimir os valores interpolados (que podem incluir a password):
 
 ```bash
-docker compose --env-file deploy/.env config
+docker compose --env-file deploy/.env config --quiet
 ```
 
 Constrói e inicia todos os containers:
@@ -188,7 +191,7 @@ Descobre o IP do servidor:
 hostname -I
 ```
 
-Se o IP for `192.168.1.66`, abre noutro equipamento da rede:
+Exemplo fictício: se o IP privado do servidor for `192.168.1.66`, abre noutro equipamento autorizado da rede:
 
 ```text
 http://192.168.1.66:8080
@@ -290,7 +293,7 @@ Se uma versão anterior falhou durante o primeiro arranque com um erro relaciona
 
 ```bash
 cd ~/Homescope
-git pull origin main
+git pull --ff-only origin main
 ```
 
 Confirma que recebeste a versão mais recente:

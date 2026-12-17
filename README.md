@@ -1,305 +1,228 @@
 # HomeScope
 
-> Home server, under control.
+![HomeScope — Home server, under control](docs/assets/banner.svg)
 
-O **HomeScope** é um painel self-hosted para acompanhar o estado de um servidor doméstico, os serviços que nele correm e os dispositivos presentes na rede local.
+![React](docs/assets/stack-react.svg) ![TypeScript](docs/assets/stack-typescript.svg) ![ASP.NET Core](docs/assets/stack-asp-net-core.svg) ![PostgreSQL](docs/assets/stack-postgresql.svg) ![Docker Compose](docs/assets/stack-docker-compose.svg) ![Caddy](docs/assets/stack-caddy.svg)
 
-O projeto inclui um modo de demonstração seguro e integrações reais com o servidor. Em modo `live`, as métricas, os dispositivos, os serviços e o histórico são recolhidos pela API. O histórico funciona em memória sem configuração e pode ser persistido em PostgreSQL.
+**English** · [Português (Portugal)](README.pt-PT.md) · [Portfolio case study](https://luismjesus.com/en/projects/homescope)
 
-## Estado atual
+A self-hosted dashboard for monitoring a home server, its services and the devices on its local network. HomeScope brings system metrics, availability and incident history into a single responsive interface.
 
-- [x] Dashboard responsivo em React e TypeScript
-- [x] Visão geral de CPU, memória, armazenamento e latência
-- [x] Estado do servidor e gráfico de download/upload do servidor
-- [x] Lista e pesquisa de dispositivos
-- [x] Estado dos serviços self-hosted
-- [x] Linha temporal de incidentes
-- [x] Modo de demonstração sem dados privados
-- [x] API em ASP.NET Core
-- [x] Persistência opcional do histórico em PostgreSQL
-- [x] Recolha de CPU, memória, disco, temperatura, uptime e tráfego de rede
-- [x] Monitorização configurável por HTTP, TCP, systemd e Docker
-- [x] Descoberta automática de serviços no servidor e na rede, com renomeação na aplicação
-- [x] Deteção de dispositivos na rede local com IP, MAC, DNS, mDNS/Bonjour, UPnP/SSDP, NetBIOS, estado e última deteção
-- [x] Renomeação persistente de dispositivos diretamente na aplicação
-- [x] Serviços agrupados por sistema, aplicações e outros
-- [x] Deployment para Debian e Ubuntu com Docker Compose, PostgreSQL e Caddy
-- [ ] Atualizações em tempo real com SignalR
-- [ ] Autenticação e notificações
+The application has a standalone **demo mode with synthetic data** and a **live mode** backed by a real ASP.NET Core API. It is designed for a private homelab, not as an Internet-facing monitoring service.
 
-## Tecnologias
+![HomeScope dashboard overview with synthetic demo data](docs/assets/dashboard-demo.webp)
 
-- React
-- TypeScript
-- Vite
-- Lucide Icons
-- CSS responsivo sem frameworks visuais
+*Dashboard in demonstration mode. All metrics, device names and network identifiers in these screenshots are fictional examples.*
 
-Stack planeada para o backend:
+## Contents
 
-- ASP.NET Core Web API
-- PostgreSQL
-- SignalR
-- Docker Compose
-- Caddy
+[Features](#01--features) · [Architecture](#02--architecture) · [Quick start](#03--quick-start) · [Private deployment](#04--private-deployment) · [API](#05--api-reference) · [Configuration](#06--configuration) · [Security](#07--security-and-privacy) · [Testing](#08--development-and-testing) · [Roadmap](#09--roadmap)
 
-## Arquitetura planeada
+## 01 — Features
+
+| Module | Capabilities |
+| --- | --- |
+| System metrics | CPU, memory, storage, temperature, uptime and network throughput; unavailable sensors return null |
+| Service monitoring | HTTP/TCP checks, local service discovery, latency, state changes and persistent custom names |
+| Network discovery | IPv4 LAN presence, IP/MAC when available, mDNS/Bonjour, UPnP/SSDP, reverse DNS and NetBIOS |
+| Incident history | Service failures, warnings and recoveries; device arrivals and departures |
+| Storage | In-memory history by default; optional PostgreSQL persistence |
+| Interface | Responsive React dashboard, device and service search, synthetic demonstration mode |
+
+The native host API can monitor Docker containers and systemd units when supported. Direct Docker and systemd integration is intentionally disabled in the containerized installation; HTTP/TCP discovery remains available.
+
+<details>
+<summary>Explore more dashboard views</summary>
+
+### Service monitoring
+
+![HomeScope service monitoring in demo mode](docs/assets/services-demo.webp)
+
+### Incident history
+
+![HomeScope incident timeline in demo mode](docs/assets/history-demo.webp)
+
+These are demonstration screenshots from the public portfolio case study, not captures of a private installation.
+
+</details>
+
+## 02 — Architecture
 
 ```mermaid
 flowchart LR
-    Browser["Dashboard React"] --> API["ASP.NET Core API"]
-    API --> DB[(PostgreSQL)]
-    API --> SignalR["SignalR"]
-    Collector["Linux & Network Collector"] --> API
-    Collector --> Server["Servidor Debian/Ubuntu"]
-    Collector --> Network["Rede doméstica"]
+    Browser[React dashboard] -->|HTTP polling| Proxy[Caddy / Vite proxy]
+    Proxy --> API[ASP.NET Core API]
+    API --> Cache[In-memory snapshots and events]
+    Jobs[Background collectors] --> Cache
+    Jobs --> Host[Host metrics and services]
+    Jobs --> LAN[Local network discovery]
+    API --> Aliases[Local JSON aliases]
+    Cache -. Optional persistence .-> DB[(PostgreSQL)]
 ```
 
-## Módulos atuais
+**Implemented stack:** React 18, TypeScript, Vite 6, Lucide icons and responsive CSS; ASP.NET Core on .NET 8; optional PostgreSQL; Docker Compose and Caddy for Linux deployment.
 
-### Métricas do sistema
+- The frontend polls versioned HTTP endpoints; SignalR is not implemented.
+- Background collectors update snapshots for system metrics, devices and services.
+- The API keeps recent events in memory and can persist history to PostgreSQL. Database outages do not stop collection; reconnect attempts run in the background.
+- Custom service and device names are stored in local JSON files.
+- Demo mode uses synthetic frontend data and does not require the API. In live mode the frontend reads the configured API.
 
-A API expõe um contrato versionado em `GET /api/v1/system/metrics` e recolhe dados sem comandos shell nem permissões de administrador:
+## 03 — Quick start
 
-- Linux: CPU e memória através de `/proc`; temperatura através de `/sys/class/thermal` e `/sys/class/hwmon`;
-- Windows: CPU e memória através das APIs do sistema; temperatura através do LibreHardwareMonitor;
-- todas as plataformas: discos através de `DriveInfo` e uptime através do runtime;
-- todas as plataformas: download e upload por segundo através dos contadores das interfaces de rede ativas;
-- sensores indisponíveis são devolvidos como `null`, nunca substituídos por valores fictícios.
+> [!IMPORTANT]
+> HomeScope does not yet include authentication. Use demo mode on public deployments. Run live mode only on a trusted local network or private VPN. Never forward the dashboard or API ports from your router.
 
-No Windows, alguns sensores só ficam acessíveis quando a API é iniciada num terminal com permissões de administrador. No Linux, a leitura continua nativa e não depende do LibreHardwareMonitor.
+### Try the demo without a server
 
-O hostname está oculto por predefinição. Não existem IPs, MAC addresses, credenciais ou nomes de redes reais no repositório.
-
-### Serviços e containers
-
-A API descobre serviços automaticamente, verifica alvos adicionais em background e expõe o resultado em `GET /api/v1/services`:
-
-- portas TCP locais e respetivos processos;
-- aplicações HTTP, incluindo o título apresentado pela aplicação e a latência;
-- aplicações e portas comuns noutros computadores da mesma rede local;
-- todos os containers Docker, incluindo containers parados e health checks;
-- unidades `systemd` em Linux, incluindo estados ativos, parados ou em falha;
-- alvos manuais HTTP, TCP, `systemd` e Docker para health checks específicos.
-
-As verificações usam timeouts, não executam comandos através de uma shell e mantêm em memória o momento da última alteração e há quanto tempo o serviço está disponível. A pesquisa LAN percorre apenas sub-redes IPv4 privadas diretamente ligadas, limita redes grandes ao segmento `/24` da máquina e testa uma lista configurável de portas comuns em vez de fazer um varrimento total. A presença dos dispositivos é verificada a cada 5 segundos; a pesquisa mais pesada de portas é feita a cada 60 segundos.
-
-Os serviços podem ser pesquisados, renomeados e consultados em grupos de sistema, aplicações/containers e outros serviços. Os nomes personalizados são guardados em `data/service-aliases.json`, um ficheiro local ignorado pelo Git. Mudanças de estado geram eventos de falha, aviso e recuperação.
-
-### Dispositivos da rede
-
-A mesma pesquisa expõe os equipamentos em `GET /api/v1/network/devices`. A API combina respostas de rede com a tabela ARP/neighbour do sistema e várias fontes locais de nomes para apresentar:
-
-- estado online ou offline;
-- endereço IP e MAC, quando disponibilizado pelo sistema operativo;
-- nome anunciado por mDNS/Bonjour ou DNS, quando resolvido;
-- primeira e última deteção durante a execução atual.
-
-Os nomes são procurados localmente por mDNS/Bonjour, descrições UPnP/SSDP, DNS inverso e NetBIOS. UPnP/SSDP é especialmente útil para routers, extensores, televisões e dispositivos multimédia; NetBIOS melhora a identificação de computadores e equipamentos mais antigos. As descrições UPnP só são transferidas do mesmo IP privado que respondeu à descoberta, têm tamanho limitado e XML externo desativado. Nenhum IP, MAC ou nome é enviado para serviços externos.
-
-Quando um equipamento deixa de responder, passa a offline na primeira pesquisa em que está ausente e é criado um evento no histórico. Continua visível na lista durante 30 minutos para que seja possível consultar a última deteção; este período não atrasa a mudança para offline. Entradas e regressos também geram eventos.
-
-Os dispositivos podem ser renomeados diretamente no dashboard. O identificador usa o MAC sempre que disponível, por isso o nome acompanha o equipamento mesmo quando o IP muda. Estes nomes ficam em `data/device-aliases.json`, um ficheiro local ignorado pelo Git. IPs, MACs e nomes descobertos também nunca são escritos no código nem enviados para o Git.
-
-### Histórico e PostgreSQL
-
-O endpoint `GET /api/v1/history` reúne eventos reais de dispositivos e serviços. Sem configuração adicional, mantém os 500 eventos mais recentes em memória e a aplicação funciona normalmente. Quando PostgreSQL é ativado, a API cria automaticamente a tabela e o índice necessários, conserva os eventos durante 30 dias e recupera-os depois de reiniciar.
-
-Se a base de dados ficar indisponível, a monitorização não para: os eventos continuam em memória e a ligação é tentada novamente em background.
-
-## Instalar com Docker Compose no Debian ou Ubuntu
-
-Esta é a forma recomendada de instalar uma instância privada num servidor Debian ou Ubuntu. Requer Docker Engine e o plugin Docker Compose.
-
-Para a instalação completa, segue o [guia passo a passo para Debian e Ubuntu](docs/INSTALACAO_DEBIAN_UBUNTU.md). Este ficheiro faz parte do repositório e é transferido automaticamente com `git clone`.
+The web container builds with Node.js 22; use Node.js 22 for local development to match that environment. The repository includes a pnpm lockfile.
 
 ```bash
-cp deploy/.env.example deploy/.env
-nano deploy/.env
+git clone https://github.com/luismjesus/Homescope.git
+cd Homescope
+cp .env.example .env.local
+corepack enable
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
-Substitui obrigatoriamente `HOMESCOPE_DB_PASSWORD` por uma password aleatória. Podes gerar uma com:
+Open `http://127.0.0.1:4173`. Keep `VITE_HOMESCOPE_MODE=demo` in `.env.local`. On Windows PowerShell, use `Copy-Item .env.example .env.local` instead of `cp`. The existing npm workflow (`npm install`, `npm run dev`) is also supported.
 
-```bash
-openssl rand -base64 32
-```
+### Run locally with real metrics
 
-Depois constrói e inicia a instalação:
-
-```bash
-docker compose --env-file deploy/.env up -d --build
-```
-
-O dashboard fica disponível em `http://IP-DO-SERVIDOR:8080`, ou na porta definida em `HOMESCOPE_HTTP_PORT`. Para consultar o estado:
-
-```bash
-docker compose --env-file deploy/.env ps
-docker compose --env-file deploy/.env logs -f api
-```
-
-O Compose foi desenhado especificamente para Docker Engine em Linux. A API usa a rede e o namespace de processos do host para descobrir a LAN e recebe `/proc` e `/sys` em modo somente de leitura. Para medir o disco sem expor os ficheiros pessoais ao container, o Compose cria a pasta vazia `/var/lib/homescope-host` no disco do servidor e monta apenas essa pasta. Assim, CPU, RAM, uptime, temperatura e capacidade do disco representam o servidor Debian ou Ubuntu, não o container.
-
-PostgreSQL só fica acessível através de `127.0.0.1` no servidor. O histórico e os nomes personalizados sobrevivem a reinícios através de volumes Docker. `docker compose down` remove os containers sem apagar esses volumes; não uses `down -v` se quiseres conservar os dados.
-
-Por segurança, a integração direta com o socket Docker e o controlo de unidades systemd ficam desativados na instalação containerizada. As aplicações expostas continuam a ser descobertas pelas portas HTTP/TCP. Para acesso completo a Docker e systemd, mantém a API instalada diretamente no host até existir um agente dedicado com permissões limitadas.
-
-## Executar localmente
-
-Requisitos:
-
-- Node.js
-- npm ou pnpm
-- .NET SDK 8
-
-### 1. Iniciar a API
+Install the **.NET SDK 8** (see `global.json`) in addition to the frontend requirements. Start the API:
 
 ```bash
 dotnet run --project backend/HomeScope.Api
 ```
 
-A API fica disponível em `http://127.0.0.1:5080`. Para confirmar:
+Verify `http://127.0.0.1:5080/health`. Change `.env.local` to `VITE_HOMESCOPE_MODE=live` and restart the frontend. Vite proxies `/api` to the local API on port 5080.
 
-```text
-http://127.0.0.1:5080/health
-http://127.0.0.1:5080/api/v1/system/metrics
-http://127.0.0.1:5080/api/v1/services
-http://127.0.0.1:5080/api/v1/network/devices
-http://127.0.0.1:5080/api/v1/history
+Some Windows hardware sensors may require elevated privileges; Linux collectors read native system interfaces. Missing sensors are reported as null rather than fabricated values.
+
+## 04 — Private deployment
+
+Docker Engine with the Compose plugin on Debian or Ubuntu is the recommended deployment for a private Linux server. The Compose stack builds the web frontend in live mode, runs the API, starts PostgreSQL and serves the dashboard through Caddy.
+
+From the repository root:
+
+```bash
+cp deploy/.env.example deploy/.env
+openssl rand -hex 32
+nano deploy/.env
 ```
 
-### 2. Escolher o modo do frontend
+Replace `HOMESCOPE_DB_PASSWORD` with the generated password **before the first start**. Do not commit the environment file or share its contents. Set `HOMESCOPE_BIND_ADDRESS` to an appropriate private interface address if needed; the example binds to all interfaces, so restrict access using the host firewall.
 
-Copia `.env.example` para `.env.local`. Para uma instância privada com métricas reais, altera apenas:
+```bash
+docker compose --env-file deploy/.env up -d --build
+docker compose --env-file deploy/.env ps
+```
+
+Open `http://SERVER-PRIVATE-IP:8080` (or your configured port). For troubleshooting:
+
+```bash
+docker compose --env-file deploy/.env logs --tail=100 api
+```
+
+- The API uses the host network and PID namespace; `/proc` and `/sys` are mounted read-only. A dedicated empty directory on the host filesystem is mounted to measure disk capacity without mounting personal files.
+- The API listens on loopback; PostgreSQL is published on loopback, with host port 55432 by default.
+- Docker volumes preserve history and aliases. `docker compose down` retains them; `down -v` deletes them.
+- No Docker socket is mounted and direct systemd integration is disabled in this deployment.
+- Caddy serves HTTP in the supplied configuration. It is not an authentication layer.
+
+[Full Debian / Ubuntu installation, updates and troubleshooting guide (Portuguese)](docs/INSTALACAO_DEBIAN_UBUNTU.md).
+
+## 05 — API reference
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/health` | API health |
+| GET | `/api/v1/system/metrics` | Latest system metrics |
+| GET | `/api/v1/services` | Discovered and configured services |
+| GET | `/api/v1/network/devices` | LAN device snapshot |
+| GET | `/api/v1/history?limit=100` | Recent events (1–500) |
+| PUT | `/api/v1/services/{id}/alias` | Set a service alias |
+| DELETE | `/api/v1/services/{id}/alias` | Remove a service alias |
+| PUT | `/api/v1/network/devices/{id}/alias` | Set a device alias |
+
+Metrics, service and device endpoints can return HTTP 503 before the first snapshot is available. The read endpoints for metrics, services, devices and history use `Cache-Control: no-store`. Alias PUT requests accept a JSON body such as `{"name":"My server"}`.
+
+These endpoints are not authenticated; keep the API within a private trusted environment.
+
+## 06 — Configuration
+
+### Frontend
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `VITE_HOMESCOPE_MODE` | `demo` | Synthetic demo or private live mode |
+| `VITE_API_BASE_URL` | `/api/v1` | API base path |
+| `VITE_METRICS_REFRESH_MS` | `5000` | Polling interval in milliseconds |
+
+### Backend
+
+Use `backend/HomeScope.Api/appsettings.Local.json` (copy from `appsettings.Local.example.json`) or environment variables. Keep installation-specific values out of Git.
 
 ```dotenv
-VITE_HOMESCOPE_MODE=live
-```
-
-Mantém `VITE_HOMESCOPE_MODE=demo` em deployments públicos.
-
-### 3. Iniciar o frontend
-
-```bash
-npm install
-npm run dev
-```
-
-Os comandos equivalentes com `pnpm` também são suportados.
-
-A aplicação fica disponível em `http://127.0.0.1:4173`.
-
-Durante o desenvolvimento, o Vite encaminha `/api` para a API local na porta `5080`.
-
-## Configuração da API
-
-As opções podem ser definidas em `appsettings.json` ou por variáveis de ambiente, sem editar o código:
-
-```bash
 HomeScope__Metrics__CollectionIntervalSeconds=5
-HomeScope__Metrics__DiskPaths__0=/
 HomeScope__Metrics__ExposeHostName=false
 HomeScope__Cors__AllowedOrigins__0=http://127.0.0.1:4173
 ```
 
-Para monitorizar vários volumes, adiciona `DiskPaths__1`, `DiskPaths__2`, etc. No Linux, o caminho predefinido é `/`; no Windows é usada a unidade onde a API está instalada.
+The history stores up to 500 recent events in memory by default. To enable PostgreSQL outside Compose, set `HomeScope__History__DatabaseEnabled=true` and configure `ConnectionStrings__HomeScope` privately. Default database retention is 30 days.
 
-### Ativar a persistência PostgreSQL
+LAN discovery is bounded to directly connected private IPv4 networks, limits larger segments to /24 and probes configurable common ports. Use the local settings to disable discovery methods or adjust targets, exclusions and intervals. Monitor only networks you own or are authorised to administer.
 
-Copia primeiro `appsettings.Local.example.json` para `appsettings.Local.json`. Depois altera apenas a configuração local:
+Service and device aliases persist locally in the configured data directory. For complete configuration examples, platform-specific metric details, discovery behaviour and manual checks, see the [Portuguese technical documentation](README.pt-PT.md).
 
-```json
-{
-  "HomeScope": {
-    "History": {
-      "DatabaseEnabled": true
-    }
-  },
-  "ConnectionStrings": {
-    "HomeScope": "Host=127.0.0.1;Port=5432;Database=homescope;Username=homescope;Password=alterar-localmente"
-  }
-}
-```
+## 07 — Security and privacy
 
-Também podes usar `HomeScope__History__DatabaseEnabled=true` e `ConnectionStrings__HomeScope` como variáveis de ambiente. A password pertence apenas à instalação privada e nunca deve ser colocada em `appsettings.json`.
+- Live metrics, addresses, identifiers and history belong in the private instance. Do not publish live screenshots, logs or database exports.
+- Demo deployments must use synthetic data. The hostname is hidden by default in live mode.
+- The supplied Compose deployment uses read-only mounts for host data, but its host network/PID namespace grants visibility into the host. Review this trust boundary before deployment.
+- Keep the dashboard behind a private network boundary, restrict access to trusted devices, and do not expose the API or database publicly.
+- Authentication and notifications remain on the roadmap. See [SECURITY.md](SECURITY.md) for limitations and reporting.
 
-### Personalizar a descoberta de rede e serviços
-
-A descoberta automática e a monitorização da própria HomeScope API funcionam sem configuração. O ficheiro local só é necessário para excluir portas, desligar tipos de descoberta ou criar health checks específicos:
-
-```powershell
-Copy-Item backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
-```
-
-No Debian ou Ubuntu:
+## 08 — Development and testing
 
 ```bash
-cp backend/HomeScope.Api/appsettings.Local.example.json backend/HomeScope.Api/appsettings.Local.json
-```
-
-Edita `appsettings.Local.json`, ativa os alvos pretendidos e ajusta os nomes, endereços, portas ou exclusões. `NetworkScanIntervalSeconds` controla a presença dos dispositivos, `NetworkServiceScanIntervalSeconds` controla a pesquisa de serviços, `MdnsQueryIntervalSeconds` controla as consultas Bonjour, `SsdpQueryIntervalSeconds` controla a pesquisa UPnP e `NetworkPorts` define as portas testadas. `IncludeMdns`, `IncludeSsdp` e `IncludeNetBios` permitem desligar individualmente cada fonte. Este ficheiro está ignorado pelo Git e pode conter a configuração específica de cada casa.
-
-Para uma aplicação noutro portátil aparecer automaticamente, ela tem de escutar no IP da rede ou em `0.0.0.0`, a porta tem de constar de `NetworkPorts` e a firewall desse portátil tem de aceitar ligações da rede privada. Uma aplicação ligada apenas a `127.0.0.1` nunca fica acessível a outras máquinas.
-
-Exemplo de verificação TCP:
-
-```json
-{
-  "Id": "postgres-tcp",
-  "Name": "PostgreSQL",
-  "Type": "Tcp",
-  "Address": "127.0.0.1",
-  "Port": 5432,
-  "Enabled": true
-}
-```
-
-## Build de produção
-
-```bash
-npm run build
-npm run preview
-```
-
-## Testes
-
-Os parsers de descoberta UPnP/SSDP e NetBIOS têm testes automatizados, incluindo validações para rejeitar descrições apontadas para outro IP:
-
-```bash
+pnpm typecheck
+pnpm build
+pnpm preview
 dotnet test HomeScope.sln
 ```
 
-## Estrutura
+The existing automated .NET tests cover discovery parsers for UPnP/SSDP and NetBIOS, including rejection of descriptions that point to another IP. A test command is provided here; this does not assert that the current build has passed a new CI run.
 
 ```text
-homescope/
-├── src/
-│   ├── api/          # Cliente HTTP da HomeScope API
-│   ├── hooks/        # Recolha periódica e estado da ligação
-│   ├── types/        # Contratos TypeScript
-│   ├── utils/        # Formatação e gráficos das métricas
-│   ├── App.tsx       # Dashboard e páginas
-│   ├── main.tsx      # Entrada da aplicação
-│   └── styles.css    # Design system e layout responsivo
-├── backend/
-│   ├── HomeScope.Api.Tests/ # Testes da descoberta e da API
-│   └── HomeScope.Api/
-│       ├── Models/   # Contratos públicos da API
-│       ├── Options/  # Configuração por ambiente
-│       └── Services/ # Recolha e cache das métricas
-├── deploy/           # Caddy, imagem web e exemplo de ambiente Docker
-├── compose.yaml      # Instalação completa para Debian/Ubuntu
-├── index.html
-├── package.json
-├── pnpm-lock.yaml
-└── vite.config.ts
+src/                         React frontend
+  api/                       HTTP client
+  hooks/                     Polling and connection state
+  types/                     TypeScript contracts
+  utils/                     Metric and chart helpers
+backend/
+  HomeScope.Api/             ASP.NET Core API and collectors
+  HomeScope.Api.Tests/       Discovery tests
+deploy/                      Caddy and container configuration
+docs/                        Installation guide and demo images
+compose.yaml                 Private Linux deployment
 ```
 
-## Privacidade e segurança
+## 09 — Roadmap
 
-A instância doméstica não deve ser exposta diretamente à Internet. A demonstração pública utiliza dados sintéticos, enquanto a instalação real deve ficar limitada à rede local ou a uma VPN privada. O modo real nunca é ativado automaticamente e o hostname da máquina está oculto por predefinição. IPs, MACs e hostnames descobertos existem apenas na instância em execução ou na base de dados privada configurada pelo utilizador e não entram em commits.
+- [x] Responsive dashboard with demo and live modes
+- [x] System metrics, service monitoring and LAN device discovery
+- [x] Persistent aliases and optional PostgreSQL history
+- [x] Debian / Ubuntu Docker Compose deployment
+- [ ] Real-time updates via SignalR
+- [ ] Authentication and access control
+- [ ] Notifications
 
-O Caddy funciona como reverse proxy, mas a autenticação ainda não está implementada. Não abras a porta do dashboard no router nem exponhas a instância diretamente à Internet. Limita-a à rede doméstica ou configura `HOMESCOPE_BIND_ADDRESS` com o IP privado da VPN Tailscale/WireGuard. A API continua ligada apenas a `127.0.0.1`.
+## 10 — Author
 
-## Autor
+Developed by **[Luís Jesus](https://github.com/luismjesus)**.
 
-Desenvolvido por [Luís Jesus](https://github.com/luismjesus).
+[Portfolio](https://luismjesus.com) · [HomeScope case study](https://luismjesus.com/en/projects/homescope)
+
+No open-source licence has been declared in this repository. Public visibility alone does not grant permission to reuse or redistribute the code.
