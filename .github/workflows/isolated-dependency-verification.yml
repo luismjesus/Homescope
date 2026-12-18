@@ -1,0 +1,44 @@
+name: Isolated dependency verification
+on:
+  push:
+    branches:
+      - security/verify-dependencies-20261218
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: 0bf136cc7f457e33dd8a7e0a9a55fe21380b38eb
+            label: baseline
+          - revision: 6fd21609f9696665846849e933e0ed104ab0a778
+            label: candidate
+    name: ${{ matrix.label }}
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --global pnpm@11.25.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec vite --version
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Smoke test local preview
+        shell: bash
+        run: |
+          pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 10 --fail --silent http://127.0.0.1:4173/ | grep -q '<div id="root"'
+      - name: Critical dependency audit
+        run: pnpm audit --audit-level critical
+        continue-on-error: ${{ matrix.label == 'baseline' }}
