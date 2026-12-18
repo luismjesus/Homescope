@@ -8,7 +8,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -18,7 +18,24 @@ jobs:
         with:
           node-version: '22'
       - run: npm install --global pnpm@11.25.0
-      - run: pnpm install --frozen-lockfile
-      - name: Full audit (GitHub Dependabot already at zero)
-        run: pnpm audit
-        continue-on-error: true
+      - name: Compatible semver patch
+        run: |
+          pnpm update semver --depth Infinity --lockfile-only --ignore-scripts
+          pnpm install --frozen-lockfile
+          pnpm why semver
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: Smoke test local preview
+        run: |
+          pnpm exec vite preview --host 127.0.0.1 --port 4173 --strictPort > "$RUNNER_TEMP/preview.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 10 --fail --silent http://127.0.0.1:4173/ | grep -q '<div id="root"'
+      - run: pnpm audit
+      - name: Export dependency-only changes
+        run: |
+          git diff --stat
+          git diff --check
+          git diff --no-color --no-ext-diff -- package.json pnpm-lock.yaml | gzip -n -c | base64 -w0 | sed 's/^/DEPENDENCY_DIFF_GZIP_BASE64=/'
+          echo
+          sha256sum package.json pnpm-lock.yaml
